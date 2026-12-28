@@ -700,6 +700,8 @@ const POST_CENSUS: &[(&str, &str)] = &[
         "benilla_app::cursor::other::place_software_cursor",
         "Render/Layers",
     ),
+    #[cfg(target_os = "macos")]
+    ("benilla_app::textinput::ime::sync", "Render/Layers"),
     // The macOS cursor's set, the frame's last word on the pointer.
     #[cfg(target_os = "macos")]
     ("benilla_app::cursor::macos::", "Render/Layers"),

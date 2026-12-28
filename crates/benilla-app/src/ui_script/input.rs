@@ -60,10 +60,13 @@ pub(crate) struct UiInputParams<'w, 's> {
         ),
         With<PrimaryWindow>,
     >,
+    scale: Option<Res<'w, super::UiScaleCvar>>,
     pointer: PointerFeed<'w>,
     capture: ResMut<'w, UiKeyboardCapture>,
     // The pasteboard the clipboard chords use.
     clipboard: NonSendMut<'w, HostClipboard>,
+    #[cfg(target_os = "macos")]
+    ime: Option<Res<'w, textinput::ime::ImeFocus>>,
     // The characters the active layout makes, which name a key for a keyboard frame.
     layout: Res<'w, crate::bindings::LayoutNames>,
     // The pointer arbiter's halves: the dev overlay's, then the UI's hover.
@@ -85,6 +88,9 @@ pub(crate) enum Filtered {
 /// The UI half's memory across passes.
 #[derive(Default)]
 pub(crate) struct UiLocals {
+    raster: Option<super::FrameRaster>,
+    #[cfg(target_os = "macos")]
+    language: textinput::language::LanguageMonitor,
     error_tally: super::VmMemo<super::ScriptErrorTally>,
     /// The pointer in window pixels where the last pass's moves left it.
     pointer: Option<Vec2>,
@@ -150,7 +156,7 @@ impl UiWalk {
             (
                 window.focused,
                 window.cursor_position(),
-                window.height(),
+                super::frame_raster_of(window),
                 textinput::wayland_display(raw_handle),
             )
         });
@@ -160,7 +166,13 @@ impl UiWalk {
             arbitrate(&mut p);
             return None;
         };
-        let (focused, cursor, height, wl_display) = window?;
+        let (focused, cursor, raster, wl_display) = window?;
+        let height = raster.logical.y;
+        let resized = locals
+            .raster
+            .replace(raster)
+            .is_some_and(|old| old != raster);
+        let scale = p.scale.as_deref().map_or(1.0, |s| s.0);
         let moved = messages.iter().any(|m| matches!(m, Taken::Pointer(_)));
         // The pointer where the pass begins. The headless hover probe's aim stands in for a missing
         // cursor, so `PointerOverUi` rises and falls over a panel in an automated run as it does
@@ -180,6 +192,13 @@ impl UiWalk {
         lua!(|s| {
             s.set_modifier_keys(mods.sides());
             s.set_window_focused(focused);
+            if resized && super::sync_screen(s, raster.logical, scale) {
+                s.resolve();
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(language) = locals.language.poll(focused && s.ime_target().is_some()) {
+                s.set_input_language(language);
+            }
         });
         crate::ui_script::safe_world::release(p);
         let mut walk = Self {
@@ -408,6 +427,15 @@ impl UiWalk {
                 }
                 return last_lua!(|s| s.mouse_button(x, y, name, down));
             }
+            #[cfg(target_os = "macos")]
+            Taken::Ime(ref event) => {
+                if let Some(focus) = p.ime.take() {
+                    // Release the SystemParam borrow before handing the world to Lua.
+                    let focus = *focus;
+                    last_lua!(|s| focus.dispatch(s, event));
+                }
+                return true;
+            }
             Taken::Key(ref ev) => return self.key(world, inputs, ev),
         }
         false
@@ -478,6 +506,12 @@ impl UiWalk {
                 last_lua!(|s| s.key_up(&name));
             }
             return false;
+        }
+        // An IME command forwarded by AppKit during composition cannot send chat,
+        // move the character with arrow keys, or insert the raw key a second time.
+        #[cfg(target_os = "macos")]
+        if !sup && !ctrl && self.script.ime_composing() {
+            return true;
         }
         let mut eaten = false;
         // Dispatched unconditionally: unfocused, they fall through to the camera and turn keys.

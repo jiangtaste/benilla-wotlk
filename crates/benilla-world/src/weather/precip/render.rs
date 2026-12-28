@@ -3,17 +3,52 @@
 
 // Explicit, not `bevy::prelude::*`: the parent's prelude glob arrives through `use super::*`, and
 // two globs of the same names draw an unused-import warning on non-macOS builds.
-use bevy::math::{Quat, Vec3};
+use bevy::camera::primitives::Frustum;
+use bevy::math::{Mat4, Quat, Vec3, Vec4};
 
 use crate::particles::buffer::EffectVertex;
 
 use super::pool::{Drop, Patter};
 use super::*;
 
+/// Evaluate the four side planes together. Let the GPU clip depth so a tail
+/// crossing the eye or the near plane stays whole.
+pub(super) struct RainView(Mat4);
+
+impl RainView {
+    pub(super) fn new(frustum: &Frustum) -> Self {
+        let [left, right, bottom, top, ..] = &frustum.half_spaces;
+        Self(
+            Mat4::from_cols(
+                left.normal_d(),
+                right.normal_d(),
+                bottom.normal_d(),
+                top.normal_d(),
+            )
+            .transpose(),
+        )
+    }
+
+    fn visible(&self, pos: Vec3, radius: f32) -> bool {
+        // Cover the whole triangle and plane rounding far from the world origin.
+        let distances = self.0 * pos.extend(1.0);
+        !distances.cmplt(Vec4::splat(-radius - 0.05)).any()
+    }
+}
+
 /// Falling-drop streaks: one fixed-size triangle per drop, tilted at the apex only.
-pub(super) fn push_streaks(out: &mut Vec<EffectVertex>, drops: &[Drop], tilt: Quat, cam: Vec3) {
+pub(super) fn push_streaks(
+    out: &mut Vec<EffectVertex>,
+    drops: &[Drop],
+    tilt: Quat,
+    cam: Vec3,
+    view: &RainView,
+) {
     let white = [1.0, 1.0, 1.0, 1.0];
     for d in drops.iter().take(POOL) {
+        if !view.visible(d.pos, STREAK_TAIL.max(STREAK_HALF_W)) {
+            continue;
+        }
         let anti_vel = -d.vel.normalize_or(Vec3::NEG_Y);
         let to_cam = (cam - d.pos).normalize_or(Vec3::X);
         let right = to_cam.cross(anti_vel).normalize_or(Vec3::X) * STREAK_HALF_W;
@@ -38,10 +73,14 @@ pub(super) fn push_patters(
     patters: &[Patter],
     cam_right: Vec3,
     cam_up: Vec3,
+    view: &RainView,
 ) {
     let right = cam_right * PATTER_RIGHT;
     let up = cam_up * PATTER_UP;
     for p in patters.iter().take(GROUND_CAP) {
+        if !view.visible(p.pos, PATTER_UP.max(PATTER_RIGHT)) {
+            continue;
+        }
         let t = (p.age / PATTER_LIFE).clamp(0.0, 1.0);
         let frame = ((t * 4.0) as u32).min(3) as f32;
         let (u0, v0) = (frame * 0.25, f32::from(p.variant) * 0.25);
@@ -135,6 +174,32 @@ mod tests {
             up: Vec3::Y,
             world_per_px: (FOVY * 0.5).tan() / SNOW_PX_REF_HEIGHT,
         }
+    }
+
+    #[test]
+    fn rain_keeps_crossing_tails_and_splashes_but_skips_hidden_triangles() {
+        let frustum = Frustum::from_clip_from_world(&Mat4::perspective_infinite_reverse_rh(
+            std::f32::consts::FRAC_PI_2,
+            1.0,
+            0.1,
+        ));
+        let view = RainView::new(&frustum);
+        let hidden = Vec3::Z * 10.0;
+        let crossing = Vec3::new(0.0, -11.0, -10.0);
+        let drops = [flake(hidden, 0.0), flake(crossing, 0.0)];
+        let mut verts = vec![];
+        push_streaks(&mut verts, &drops, Quat::IDENTITY, Vec3::ZERO, &view);
+        assert_eq!(verts.len(), 3);
+        assert_eq!(verts[2].pos, [0.0, -9.0, -10.0]);
+        let edge = Vec3::new(0.0, -10.1, -10.0);
+        let splashes = [hidden, edge].map(|pos| Patter {
+            pos,
+            age: 0.0,
+            variant: 0,
+        });
+        push_patters(&mut verts, &splashes, Vec3::X, Vec3::Y, &view);
+        assert_eq!(verts.len(), 6);
+        assert_eq!(verts[4].pos, (edge + Vec3::Y * PATTER_UP).to_array());
     }
 
     fn view() -> FlakeView {

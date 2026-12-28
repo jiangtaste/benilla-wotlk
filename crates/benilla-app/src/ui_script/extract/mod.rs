@@ -483,7 +483,7 @@ pub(crate) fn seat_text_measurer(script: &mut UiScript, atlas: &UiFontAtlas, sea
 /// What [`tick_script`] reads and writes outside its calls into Lua.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct TickInputs<'w, 's> {
-    window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    window: Query<'w, 's, (Entity, &'static Window), With<PrimaryWindow>>,
     // Real time: the reference's `GetTime` is the OS tick count.
     time: Res<'w, Time<Real>>,
     // The booth seam's DPI, and the pane map cleared when the VM or the window is gone.
@@ -496,6 +496,8 @@ pub(crate) struct TickInputs<'w, 's> {
 /// [`tick_script`]'s memory across frames.
 #[derive(Default)]
 pub(crate) struct TickLocals {
+    #[cfg(target_os = "macos")]
+    mac_display: crate::world_backdrop::MacDisplay,
     // The seam scale the engine's text-metric caches were answered under. Not a `VmMemo`: it is a
     // fact about the raster, and a new VM re-seats on `!has_text_measurer()` below.
     last_seam: f32,
@@ -524,10 +526,20 @@ pub(crate) fn tick_script(
 ) {
     world.resource_mut::<super::UiPassState>().live = false;
     let has_vm = world.contains_non_send::<UiScript>();
+    #[cfg(target_os = "macos")]
+    let mac_window;
     let read: Option<TickRead> = {
         let mut i = inputs.get_mut(world);
-        match (has_vm, i.window.single()) {
-            (true, Ok(window)) => {
+        let primary = i.window.single();
+        #[cfg(target_os = "macos")]
+        {
+            mac_window = primary
+                .as_ref()
+                .ok()
+                .map(|(entity, w)| (*entity, w.focused));
+        }
+        match (has_vm, primary) {
+            (true, Ok((_, window))) => {
                 let dpi = window.scale_factor();
                 let (w, h) = (window.width(), window.height());
                 let physical = UVec2::new(window.physical_width(), window.physical_height());
@@ -569,6 +581,8 @@ pub(crate) fn tick_script(
         }
     };
     inputs.apply(world);
+    #[cfg(target_os = "macos")]
+    locals.mac_display.sample(world, mac_window, has_vm);
     let Some(read) = read else {
         return;
     };
@@ -658,18 +672,14 @@ fn tick_lent(
         script.epoch_trace_phase("tick");
         {
             let _span = bevy::log::info_span!("ui_script: tick").entered();
-            let resized = script.set_screen_size(w / s, if h > 0.0 { h / s } else { 768.0 });
-            // The glue lays out on the root alone; only the in-game state has a `UIParent` to
-            // scale and re-runs what the interface computed from the old screen size.
-            if script.vm_kind() == benilla_ui::script::VmKind::InGame {
-                let rescaled = script.set_ui_scale(ui_scale);
-                if resized || rescaled {
-                    super::manifest::on_screen_resized(script);
-                }
-            }
+            super::sync_screen(script, Vec2::new(w, h), ui_scale);
             // The VM's clock anchored at `Time<Real>`'s last update, whose deltas it accumulates;
             // every `Instant` to `GetTime` conversion goes through this pair, never `Instant::now()`.
+            #[cfg(target_os = "macos")]
+            locals.mac_display.publish(script, physical, delta);
             script.tick_layer(delta, anchor, painted);
+            #[cfg(target_os = "macos")]
+            locals.mac_display.drain_notice(script);
         }
         let ui_now = script.now();
         let us_tick = lap();
@@ -2149,6 +2159,49 @@ mod clip_plumb_tests {
         // Both halves of the pass: the quads are the paint half's.
         app.add_systems(Update, (tick_script, paint_script).chain());
         app
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_display_seeds_each_vm_before_onupdate_and_consumes_its_notice() {
+        let mut app = app_with_scrolled_marker();
+        app.init_resource::<crate::cvars::Cvars>();
+        let window = app
+            .world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+        for _ in 0..2 {
+            let script = UiScript::new().unwrap();
+            script
+                .run(
+                    r#"CreateFrame("Frame"):SetScript("OnUpdate", function()
+                SeenBackground = BenillaMacBackground
+                BenillaMacNotice = 1
+            end)"#,
+                )
+                .unwrap();
+            let g = script.lua().globals();
+            app.world_mut().insert_non_send_resource(script);
+            app.update();
+            assert!(matches!(
+                g.raw_get("SeenBackground"),
+                Ok(mlua::Value::Boolean(false))
+            ));
+            assert!(matches!(
+                g.raw_get("BenillaMacNotice"),
+                Ok(mlua::Value::Nil)
+            ));
+        }
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+        app.update();
+        let script = app.world().non_send_resource::<UiScript>();
+        assert!(script
+            .lua()
+            .globals()
+            .raw_get::<bool>("SeenBackground")
+            .unwrap());
     }
 
     #[test]

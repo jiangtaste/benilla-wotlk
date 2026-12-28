@@ -8,6 +8,9 @@
 
 use std::fmt::Write as _;
 
+pub mod game;
+pub mod labels;
+
 /// One argument to [`fill`]; any variant renders in any hole, so the template's order decides.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Arg<'a> {

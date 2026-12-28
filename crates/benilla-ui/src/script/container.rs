@@ -851,8 +851,9 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
                 let model = lua
                     .app_data_ref::<crate::script::ModelCell>()
                     .expect("model app_data");
-                index_bag(&model, bag).and_then(|c| c.name.clone())
-            };
+                index_bag(&model, bag).and_then(|c| c.name)
+            }
+            .map(|name| crate::strings::game::bag_name(lua, bag, name));
             match name {
                 Some(n) => Ok(Value::String(lua.create_string(&n)?)),
                 None => Ok(Value::Nil),

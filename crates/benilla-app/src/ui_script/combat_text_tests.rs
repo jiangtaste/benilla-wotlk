@@ -301,7 +301,7 @@ fn combat_text_master_toggle_unregisters() {
 }
 
 /// The reference reads the `DAMAGE_TEXT_FONT` global after the addons load, so an addon's
-/// `ADDON_LOADED` assignment wins over stock Friz.
+/// `ADDON_LOADED` assignment wins over the stock face.
 #[test]
 fn the_damage_text_font_is_read_from_the_lua_global() {
     let data = benilla_formats::wow_data_or_skip!();
@@ -313,16 +313,40 @@ fn the_damage_text_font_is_read_from_the_lua_global() {
     assert_eq!(crate::combat_text::read_damage_text_font(&s).0, None);
 
     load_xml(&s, "Interface\\FrameXML\\Fonts.xml");
-    assert_eq!(
-        crate::combat_text::read_damage_text_font(&s).0.as_deref(),
-        Some("Fonts\\FRIZQT__.TTF"),
-    );
+    let stock: String = s.eval("return DAMAGE_TEXT_FONT").unwrap();
+    assert!(!stock.is_empty());
+    assert_eq!(crate::combat_text::read_damage_text_font(&s).0, Some(stock));
 
     s.run(r#"DAMAGE_TEXT_FONT = "Interface\\AddOns\\MSBT\\Fonts\\Adventure.ttf""#)
         .expect("the assignment runs");
     assert_eq!(
         crate::combat_text::read_damage_text_font(&s).0.as_deref(),
         Some("Interface\\AddOns\\MSBT\\Fonts\\Adventure.ttf"),
-        "the addon's face, not Friz"
+        "the addon's face overrides the stock font"
+    );
+}
+
+#[test]
+fn world_text_uses_the_installed_combat_strings() {
+    benilla_formats::wow_data_or_skip!();
+    let s = UiScript::new().unwrap();
+    load_xml(&s, r"Interface\FrameXML\GlobalStrings.lua");
+    let labels = crate::combat_text::CombatTextLabels::read(&s);
+    for (i, key) in [
+        "MISS", "RESIST", "DODGE", "PARRY", "BLOCK", "EVADE", "IMMUNE", "IMMUNE", "DEFLECT",
+        "ABSORB", "REFLECT",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let expected: String = s.eval(&format!("return COMBAT_TEXT_{key}")).unwrap();
+        let (word, category) = labels.miss_word(i as u8 + 1).unwrap();
+        assert_eq!(word, expected);
+        assert_eq!(category, if *key == "ABSORB" { 1 } else { 3 });
+    }
+    let prefix: String = s.eval("return EXPERIENCE_COLON").unwrap();
+    assert_eq!(
+        labels.xp(1234).strip_suffix("1234").unwrap().trim_end(),
+        prefix.trim_end()
     );
 }

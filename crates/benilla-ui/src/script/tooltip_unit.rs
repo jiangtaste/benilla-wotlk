@@ -230,8 +230,11 @@ fn render_unit_state(lua: &Lua, this: &Table, unit: Option<UnitState>) -> mlua::
     if let Some(faction) = &u.faction_name {
         append_line(lua, this, (faction.clone(), WHITE), None, false)?;
     }
+    let label = |key, fallback: &str| {
+        crate::strings::global(lua, key).unwrap_or_else(|| fallback.to_owned())
+    };
     if u.pvp {
-        append_line(lua, this, ("PvP".into(), WHITE), None, false)?;
+        append_line(lua, this, (label("PVP_ENABLED", "PvP"), WHITE), None, false)?;
     }
     // The skinnable line (`0x620ee0`); not applied: the skill colour when the spell's points are
     // set.
@@ -240,11 +243,26 @@ fn render_unit_state(lua: &Lua, this: &Table, unit: Option<UnitState>) -> mlua::
     }
     // "Civilian": PvP-flagged, a civilian, hostile, and grey to kill.
     if is_civilian_kill(&u, player_level) {
-        append_line(lua, this, ("Civilian".into(), GREEN), None, false)?;
+        append_line(
+            lua,
+            this,
+            (
+                label(
+                    "CIVILIAN",
+                    match crate::locale::script_name() {
+                        "zhCN" | "zhTW" => "平民",
+                        _ => "Civilian",
+                    },
+                ),
+                GREEN,
+            ),
+            None,
+            false,
+        )?;
     }
     // "Leader": PvP-flagged and a racial leader, no other gate.
     if u.racial_leader && u.pvp {
-        append_line(lua, this, ("Leader".into(), WHITE), None, false)?;
+        append_line(lua, this, (label("LEADER", "Leader"), WHITE), None, false)?;
     }
     super::tooltip_quest::append_tracked_quests(lua, this, u.guid)?;
     // A dead unit's looters (`0x621070`): "MASTER_LOOTER: name", then "LOOT: name".

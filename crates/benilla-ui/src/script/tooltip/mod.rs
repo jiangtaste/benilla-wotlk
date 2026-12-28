@@ -544,7 +544,7 @@ pub(in crate::script) fn duration_text(
         ms / divisor
     };
     let template = plural_template(&format!("{key_prefix}_{suffix}"), n, get)?;
-    Some(template.replacen("%d", &n.to_string(), 1))
+    Some(crate::strings::fill(&template, &[n.into()]))
 }
 
 /// The item builder's time text (`0x61abf0`) in the `%s` of `key`: the largest two units that are

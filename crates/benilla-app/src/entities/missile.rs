@@ -3945,7 +3945,9 @@ mod tests {
             );
             assert_eq!(words, vec![(target, word_code)], "code {code}");
             assert_eq!(
-                crate::combat_text::miss_word(word_code).map(|(w, _)| w),
+                crate::combat_text::CombatTextLabels::default()
+                    .miss_word(word_code)
+                    .map(|(w, _)| w),
                 Some(expect_word),
                 "code {code}"
             );

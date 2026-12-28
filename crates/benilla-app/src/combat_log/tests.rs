@@ -122,6 +122,7 @@ fn rig() -> App {
         .init_resource::<CombatLogClock>()
         .init_resource::<super::entries::CombatLogBackdate>()
         .init_resource::<DamageTextGates>()
+        .init_resource::<crate::combat_text::CombatTextLabels>()
         .init_resource::<crate::ui_chat::ChatLog>()
         .init_resource::<crate::ui_script::live::UiEvents>()
         .add_message::<CombatTextSpawn>();
@@ -1233,4 +1234,40 @@ fn a_hit_reddens_its_units_plate_through_its_entry() {
         melee_spell_id: 0,
         school_mask: 1,
     })));
+}
+
+#[test]
+fn localized_world_text_keeps_the_miss_token_and_xp_total() {
+    use benilla_protocol::messages::XpGain;
+    use benilla_protocol::SessionEvent;
+
+    let mut app = rig();
+    let script = benilla_ui::script::UiScript::new().unwrap();
+    script
+        .run(r#"COMBAT_TEXT_DODGE = "躲闪"; EXPERIENCE_COLON = "经验值：""#)
+        .unwrap();
+    app.insert_resource(crate::combat_text::CombatTextLabels::read(&script));
+    run(&mut app, |log| {
+        log.spell_go(ME, None, SHOT, 0, MOB, &[(MOB, 3)], &[]);
+    });
+    assert_eq!(floated(&mut app)[0].0, "躲闪");
+    assert!(feedback(&mut app).contains(&(MOB, "DODGE", "", 0)));
+    for victim in [MOB, 0, ME] {
+        let ev = SessionEvent::XpGain(XpGain {
+            victim,
+            total: 1234,
+            xp_type: u8::from(victim == 0),
+            base: 617,
+            group_rate: 1.0,
+            refer_a_friend: false,
+        });
+        app.world_mut()
+            .run_system_once_with(super::on_xp_gain, ev)
+            .unwrap();
+        if victim == ME {
+            assert!(floated(&mut app).is_empty());
+        } else {
+            assert_eq!(floated(&mut app), [("经验值：1234".into(), 4, None)]);
+        }
+    }
 }

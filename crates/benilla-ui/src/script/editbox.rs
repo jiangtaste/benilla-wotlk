@@ -227,6 +227,7 @@ fn set_focus_handle(lua: &Lua, h: FrameHandle) {
     }
     {
         let mut model = crate::script::model_mut_of(lua);
+        model.ime_preedit.clear();
         model.focused_editbox = Some(h);
         // A focus gain ends history browsing (`SetText` keeps it for the chat parser's rewrite).
         if let Some(KindState::EditBox(eb)) = model.arena.frame_mut(h).map(|f| &mut f.kind_state) {
@@ -277,6 +278,7 @@ fn clear_focus_handle(lua: &Lua, h: FrameHandle) {
         if model.focused_editbox != Some(h) {
             return;
         }
+        model.ime_preedit.clear();
         model.focused_editbox = None;
         model.frame_id(h)
     };

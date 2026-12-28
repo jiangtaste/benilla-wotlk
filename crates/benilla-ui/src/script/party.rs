@@ -461,7 +461,8 @@ impl super::UiScript {
         };
         if shown {
             let key = "ERR_RAID_LEADER_READY_CHECK_START_S";
-            let text = global_text(lua, key).replacen("%s", name, 1);
+            let text =
+                crate::strings::fill(&global_text(lua, key), &[crate::strings::Arg::S(name)]);
             self.show_text(key, text);
         }
     }
@@ -490,7 +491,10 @@ impl super::UiScript {
                 check.ready.push(guid);
             } else if !name.is_empty() && (!raid || (own != 0 && own == check.initiator)) {
                 let template = global_text(lua, "RAID_MEMBER_NOT_READY");
-                line = Some(template.replacen("%s", &name, 1));
+                line = Some(crate::strings::fill(
+                    &template,
+                    &[crate::strings::Arg::S(&name)],
+                ));
             }
             for token in model.tokens().tokens_naming(guid) {
                 model.ready_check.events.push((
@@ -1531,7 +1535,8 @@ fn ready_check_time(lua: &Lua, model: &mut Model, now: f64) -> Option<String> {
         .collect();
     let all_ready = members.iter().all(|m| check.ready.contains(&m.0));
     let text = if !names.is_empty() {
-        global_text(lua, "RAID_MEMBERS_AFK").replacen("%s", &names.join(", "), 1)
+        let list = crate::strings::game::list(&|key| crate::strings::global(lua, key), &names);
+        crate::strings::fill(&global_text(lua, "RAID_MEMBERS_AFK"), &[(&list).into()])
     } else if all_ready {
         global_text(lua, "READY_CHECK_ALL_READY")
     } else {

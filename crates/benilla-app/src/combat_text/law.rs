@@ -133,17 +133,68 @@ const CRIT_KEYFRAMES: [(f32, f32, f32, f32); 3] = [
     (0.2, 1.0, 1.0, 1.0),
 ];
 
-/// The outcome words by code 1-11 (looked up as global strings), vmangos `SpellMissInfo`
-/// (`SpellDefines.h:160`); the enUS `GlobalStrings.lua` values.
-const WORDS: [&str; 11] = [
-    "Miss", "Resist", "Dodge", "Parry", "Block", "Evade", "Immune", "Immune", "Deflect", "Absorb",
-    "Reflect",
-];
+/// Display strings only. Combat log and addon events retain their protocol tokens.
+#[derive(Resource)]
+pub(crate) struct CombatTextLabels {
+    words: [String; 11],
+    xp_prefix: String,
+}
 
-/// Outcome code 1-11 to `(word, category)`: category 3, except ABSORB's 1.
-pub(crate) fn miss_word(code: u8) -> Option<(&'static str, u8)> {
-    let word = *WORDS.get((code as usize).checked_sub(1)?)?;
-    Some((word, if code == 10 { 1 } else { 3 }))
+impl Default for CombatTextLabels {
+    fn default() -> Self {
+        Self::from_globals(|_| None)
+    }
+}
+
+impl CombatTextLabels {
+    /// Snapshot GlobalStrings.lua after each UI load, outside the hit path.
+    pub(crate) fn read(script: &benilla_ui::script::UiScript) -> Self {
+        let globals = script.lua().globals();
+        Self::from_globals(|key| {
+            globals
+                .get::<String>(key)
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
+    }
+
+    fn from_globals(get: impl Fn(&str) -> Option<String>) -> Self {
+        // SpellMissInfo codes 1-11. The two immunity codes share a display string.
+        let words = [
+            ("COMBAT_TEXT_MISS", "Miss"),
+            ("COMBAT_TEXT_RESIST", "Resist"),
+            ("COMBAT_TEXT_DODGE", "Dodge"),
+            ("COMBAT_TEXT_PARRY", "Parry"),
+            ("COMBAT_TEXT_BLOCK", "Block"),
+            ("COMBAT_TEXT_EVADE", "Evade"),
+            ("COMBAT_TEXT_IMMUNE", "Immune"),
+            ("COMBAT_TEXT_IMMUNE", "Immune"),
+            ("COMBAT_TEXT_DEFLECT", "Deflect"),
+            ("COMBAT_TEXT_ABSORB", "Absorb"),
+            ("COMBAT_TEXT_REFLECT", "Reflect"),
+        ]
+        .map(|(key, fallback)| get(key).unwrap_or_else(|| fallback.into()));
+        let mut xp_prefix = get("EXPERIENCE_COLON").unwrap_or_else(|| {
+            let label = get("COMBAT_XP_GAIN")
+                .or_else(|| get("XP"))
+                .unwrap_or_else(|| "XP".into());
+            format!("{label}:")
+        });
+        if !xp_prefix.ends_with('：') && !xp_prefix.ends_with(char::is_whitespace) {
+            xp_prefix.push(' ');
+        }
+        Self { words, xp_prefix }
+    }
+
+    pub(crate) fn xp(&self, total: u32) -> String {
+        format!("{}{total}", self.xp_prefix)
+    }
+
+    /// Outcome code 1-11 to (word, category): category 3, except ABSORB's 1.
+    pub(crate) fn miss_word(&self, code: u8) -> Option<(&str, u8)> {
+        let word = self.words.get(usize::from(code.checked_sub(1)?))?;
+        Some((word, if code == 10 { 1 } else { 3 }))
+    }
 }
 
 /// The emitter override colours: spell damage gold, pet melee orange. No override means the row's
@@ -225,7 +276,12 @@ pub(crate) fn damage_color(
 }
 
 /// The melee floating text, in `0x755a60`'s branch order.
-pub(crate) fn melee_text(hit_info: u32, victim_state: u32, damage: u32) -> Option<(u8, String)> {
+pub(crate) fn melee_text(
+    labels: &CombatTextLabels,
+    hit_info: u32,
+    victim_state: u32,
+    damage: u32,
+) -> Option<(u8, String)> {
     use benilla_protocol::messages::hit_info::{
         CRIT, FAKE_DAMAGE, FULL_ABSORB, FULL_RESIST, NO_MISS_WORD,
     };
@@ -254,7 +310,7 @@ pub(crate) fn melee_text(hit_info: u32, victim_state: u32, damage: u32) -> Optio
             }
         }
     };
-    miss_word(code).map(|(w, c)| (c, w.to_string()))
+    labels.miss_word(code).map(|(w, c)| (c, w.to_string()))
 }
 
 /// The gx pixel round: add 0.5 and truncate, half away from zero.
@@ -458,6 +514,9 @@ mod tests {
     /// The melee (`0x755a60`) and spell splits; ABSORB is the one category-1 word.
     #[test]
     fn emitters_split_numbers_and_words() {
+        let labels = CombatTextLabels::default();
+        let melee_text = |hit, state, damage| melee_text(&labels, hit, state, damage);
+        assert_eq!(labels.xp(52), "XP: 52");
         assert_eq!(melee_text(0x2, 1, 37), Some((0, "37".into())));
         assert_eq!(melee_text(0x202, 1, 99), Some((2, "99".into()))); // crit bit 0x200
         assert_eq!(melee_text(0x10, 0, 0), Some((3, "Miss".into())));
@@ -474,9 +533,9 @@ mod tests {
         // `NO_MISS_WORD` and `FAKE_DAMAGE` float no word at zero damage.
         assert_eq!(melee_text(0x4002, 1, 0), None);
         assert_eq!(melee_text(0x1000002, 1, 0), None);
-        assert_eq!(miss_word(11), Some(("Reflect", 3)));
-        assert_eq!(miss_word(0), None);
-        assert_eq!(miss_word(12), None);
+        assert_eq!(labels.miss_word(11), Some(("Reflect", 3)));
+        assert_eq!(labels.miss_word(0), None);
+        assert_eq!(labels.miss_word(12), None);
     }
 
     /// The B/K colour branch: self melee the row default, self spell gold, pet melee orange, pet
@@ -545,5 +604,27 @@ mod tests {
             damage_color(no_pet_spell, DamageSource::Pet, true),
             Some(Some(COLOR_PET_MELEE_ORANGE))
         );
+    }
+    #[test]
+    fn world_words_follow_the_loaded_locale_and_fall_back_per_key() {
+        let script = benilla_ui::script::UiScript::new().unwrap();
+        script
+            .run(
+                r#"COMBAT_TEXT_MISS="未命中"; COMBAT_TEXT_DODGE="躲闪"; COMBAT_TEXT_EVADE="闪避"
+        COMBAT_TEXT_ABSORB="吸收"; COMBAT_TEXT_BLOCK=" "; COMBAT_XP_GAIN="EP""#,
+            )
+            .unwrap();
+        let labels = CombatTextLabels::read(&script);
+        for (state, word) in [(0, "未命中"), (2, "躲闪"), (6, "闪避"), (5, "Block")] {
+            assert_eq!(melee_text(&labels, 0, state, 0), Some((3, word.into())));
+        }
+        assert_eq!(melee_text(&labels, 0x20, 1, 0), Some((1, "吸收".into())));
+        assert_eq!(labels.xp(52), "EP: 52");
+        script
+            .run(r#"COMBAT_TEXT_MISS="Raté"; EXPERIENCE_COLON="Expérience : ""#)
+            .unwrap();
+        let labels = CombatTextLabels::read(&script);
+        assert_eq!(labels.miss_word(1), Some(("Raté", 3)));
+        assert_eq!(labels.xp(52), "Expérience : 52");
     }
 }

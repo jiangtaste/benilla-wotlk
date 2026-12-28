@@ -431,6 +431,16 @@ fn the_cooldown_sweep_paints_over_the_buttons_icon_and_ring() {
     );
 }
 
+/// With third-party addons switched off the stock sweep has no additional numbers.
+#[test]
+fn a_clean_install_leaves_the_action_sweep_alone() {
+    benilla_formats::wow_data_or_skip!();
+    let mut s = UiScript::new().unwrap();
+    s.set_screen_size(1280.0, 720.0);
+    load_action_bar(&mut s);
+    s.run("CooldownFrame_SetTimer(ActionButton1Cooldown, 1, 30, 1) assert(not BenillaCountdownActionButton1Cooldown and not BenillaConvenience)").unwrap();
+}
+
 /// A cooldown-count addon's wrap of `CooldownFrame_SetTimer` leaves the sweep as it was.
 #[test]
 fn a_cooldown_count_addons_hook_leaves_the_sweep_running() {

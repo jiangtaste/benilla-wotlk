@@ -361,6 +361,11 @@ const CALLS_NO_LUA: &[(&str, &str, &str)] = &[
         "reads the focus off the model through `LogCtx`",
     ),
     (
+        "textinput/ime.rs",
+        "sync",
+        "reads the focused EditBox and its resolved caret from the model and updates the AppKit window without calling Lua",
+    ),
+    (
         "cursor.rs",
         "drive",
         "the macOS driver: reads the cursor payload off the model",

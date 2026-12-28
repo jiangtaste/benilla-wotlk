@@ -609,7 +609,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             let name = if row.name.is_empty() {
                 let template =
                     crate::strings::global(lua, "GUILDBANK_TAB_NUMBER").unwrap_or_default();
-                template.replacen("%d", &(u32::from(tab) + 1).to_string(), 1)
+                crate::strings::fill(&template, &[(u32::from(tab) + 1).into()])
             } else {
                 row.name
             };

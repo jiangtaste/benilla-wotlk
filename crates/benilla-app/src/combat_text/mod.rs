@@ -47,7 +47,7 @@ use law::{
     CATEGORIES,
 };
 pub(crate) use law::{
-    damage_color, melee_styled, miss_word, DamageSource, DamageTextGates, COLOR_MECHANIC,
+    damage_color, melee_styled, CombatTextLabels, DamageSource, DamageTextGates, COLOR_MECHANIC,
     COLOR_PET_MELEE_ORANGE,
 };
 
@@ -434,6 +434,7 @@ fn melee_impact_text(
     guids: Query<&crate::net::Guid>,
     stores: Query<&crate::net::ObjectStore>,
     gates: Res<DamageTextGates>,
+    labels: Res<CombatTextLabels>,
     mut text: MessageWriter<CombatTextSpawn>,
 ) {
     let store_of = |g: u64| index.0.get(&g).and_then(|&e| stores.get(e).ok());
@@ -457,7 +458,7 @@ fn melee_impact_text(
         let Some(color) = damage_color(*gates, source, true) else {
             continue; // the CombatDamage and PetMeleeDamage gates
         };
-        if let Some((category, body)) = melee_text(s.hit_info, s.victim_state, s.damage) {
+        if let Some((category, body)) = melee_text(&labels, s.hit_info, s.victim_state, s.damage) {
             text.write(CombatTextSpawn {
                 anchor: victim,
                 text: body,
@@ -494,6 +495,7 @@ impl Plugin for CombatTextPlugin {
         app.add_observer(on_cvar);
         app.init_resource::<WorldTexts>()
             .init_resource::<DamageTextFont>()
+            .init_resource::<CombatTextLabels>()
             .init_resource::<DamageTextGates>()
             .add_message::<CombatTextSpawn>()
             .add_systems(

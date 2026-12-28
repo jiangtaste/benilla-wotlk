@@ -245,15 +245,27 @@ fn apply_focus_gate(
     mut out: NonSendMut<SoundOutput>,
     config: Res<SoundConfig>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    mut last: Local<Option<bool>>,
+    cvars: Option<Res<crate::cvars::Cvars>>,
+    mut last: Local<Option<f32>>,
 ) {
-    let open = config.background_sound || windows.single().map_or(true, |w| w.focused);
-    if *last == Some(open) {
+    let gain = if windows.single().is_ok_and(|w| !w.focused) {
+        if config.background_sound {
+            cvars
+                .and_then(|c| c.num("benillaBackgroundGain"))
+                .unwrap_or(1.0)
+                .clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    } else {
+        1.0
+    };
+    if *last == Some(gain) {
         return;
     }
-    *last = Some(open);
+    *last = Some(gain);
     if let Some(mixer) = out.mixer.as_mut() {
-        mixer.set_output_gate(open);
+        mixer.set_output_gate(gain);
     }
 }
 

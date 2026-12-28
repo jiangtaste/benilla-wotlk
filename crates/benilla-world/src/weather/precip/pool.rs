@@ -155,7 +155,7 @@ impl Pool {
 /// A lazy cache of the weather ground oracle, the max of terrain and the chunk's WMO and doodad
 /// hits (the map object's segment test), so drops land on roofs. Here one downward ray per cell
 /// from the spawn plane; cleared when that plane moves a story (the ray start decides which roofs
-/// it sees) or the cache outgrows its bound.
+/// it sees). On overflow evict distant cells between frames.
 #[derive(Resource, Default)]
 pub(in crate::weather) struct HeightCache {
     cells: HashMap<(i32, i32), f32>,
@@ -179,6 +179,17 @@ impl HeightCache {
     #[cfg(test)]
     pub(in crate::weather) fn len_for_test(&self) -> usize {
         self.cells.len()
+    }
+
+    /// Keep the rain footprint warm while moving. Clearing all 20k entries at once
+    /// can send every drifting drop that changed cells back to the ray caster.
+    pub(super) fn trim(&mut self, cam: Vec3) {
+        if self.cells.len() > 20_000 {
+            let (cx, cz) = Self::key(cam.x, cam.z);
+            let radius = (RAIN_HALF_XY / CELL).ceil() as u32;
+            self.cells
+                .retain(|&(x, z), _| x.abs_diff(cx) <= radius && z.abs_diff(cz) <= radius);
+        }
     }
 
     pub(super) fn ground_y(
@@ -232,6 +243,9 @@ impl HeightCache {
         spatial: &SpatialQuery,
         filter: &SpatialQueryFilter,
     ) {
+        if keys.is_empty() {
+            return;
+        }
         if self.stale(cast_from_y) {
             self.cells.clear();
             self.cast_y = cast_from_y;
@@ -270,10 +284,9 @@ impl HeightCache {
         self.cells[&key]
     }
 
-    /// Whether the next [`Self::ground_y`] starts over: the cast plane moved a story, or the cache
-    /// outgrew its bound.
+    /// A new cast plane can see different roofs even at the same cell.
     fn stale(&self, cast_from_y: f32) -> bool {
-        (self.cast_y - cast_from_y).abs() > 8.0 || self.cells.len() > 20_000
+        (self.cast_y - cast_from_y).abs() > 8.0
     }
 
     /// [`Self::ground_y`] without the ray: the cached answer, or `None` where `ground_y` would
@@ -379,6 +392,16 @@ pub(super) fn run_kind(
     // Every probe this frame casts from one plane: the tilted slab spreads spawn heights over
     // ~8..46 yd, and the height cache clears whenever the cast height moves 8 yd.
     let cast_plane = cam_pos.y + z_off;
+
+    // An idle kind has no cells to query and no drift tasks to submit.
+    if density <= 0.0
+        && pool.drops.is_empty()
+        && pool.patters.is_empty()
+        && pool.open.is_none()
+        && pool.sealed.is_empty()
+    {
+        return;
+    }
 
     // ===== retire =====
     pool.retire_far(cam_pos, kind);
@@ -548,6 +571,17 @@ pub(super) fn run_kind(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overflow_keeps_nearby_roofs_and_rejects_a_moved_cast_plane() {
+        let mut heights = HeightCache::default();
+        heights.cells.extend((0..=20_000).map(|x| ((x, 0), 12.0)));
+        heights.trim(Vec3::ZERO);
+        assert_eq!(heights.peek((0, 0), 0.0), Some(12.0));
+        assert_eq!(heights.peek((20_000, 0), 0.0), None);
+        assert_eq!(heights.peek((0, 0), 9.0), None);
+        assert!(heights.cells.len() < 20_000);
+    }
 
     /// A converged [`WeatherWind`] for a run along Bevy +X at `speed`, through the real window.
     fn wind_at(speed: f32) -> WeatherWind {

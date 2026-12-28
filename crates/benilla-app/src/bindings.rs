@@ -397,6 +397,8 @@ pub(crate) enum RelativeMoves {
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct DispatchInputs<'w, 's> {
     keyboard: MessageReader<'w, 's, KeyboardInput>,
+    #[cfg(target_os = "macos")]
+    ime: Option<MessageReader<'w, 's, bevy::window::Ime>>,
     // What the active layout names a letter, digit or punctuation key.
     layout: Res<'w, LayoutNames>,
     keys: Res<'w, ButtonInput<KeyCode>>,
@@ -437,6 +439,8 @@ const BINDABLE_BUTTONS: [MouseButton; 5] = [
 /// An input message the pass takes, in arrival order (`0x869e00`).
 pub(crate) enum Taken {
     Key(KeyboardInput),
+    #[cfg(target_os = "macos")]
+    Ime(bevy::window::Ime),
     /// One relative move: the motion since the last one the pass took.
     Look(Vec2),
     /// One move of the pointer (`0x47fea0` posts it): where it is now in window pixels, `None` when
@@ -576,6 +580,10 @@ fn taken_in_order(keys: Vec<KeyboardInput>, p: &mut DispatchInputs) -> Vec<Taken
         out.push(Taken::Pointer(at));
     }
     let mut keys = VecDeque::from(keys);
+    // Winit posts both the typed message and an ordering copy. The loading cover drains
+    // the typed message, so the ordering copy alone must never deliver text.
+    #[cfg(target_os = "macos")]
+    let mut ime: VecDeque<_> = p.ime.iter_mut().flat_map(|r| r.read()).cloned().collect();
     let mut edges: VecDeque<MouseButtonInput> = p.button_edges.read().copied().collect();
     let mut wheels: VecDeque<MouseWheel> = p.wheels.read().copied().collect();
     let read: Vec<Vec2> = p.motions.read().map(|m| m.delta).collect();
@@ -595,6 +603,11 @@ fn taken_in_order(keys: Vec<KeyboardInput>, p: &mut DispatchInputs) -> Vec<Taken
     if let Some(window) = p.window_events.as_ref() {
         for e in p.window_cursor.read(window) {
             match e {
+                // Keep a commit ahead of a following Return, and behind preceding clicks.
+                #[cfg(target_os = "macos")]
+                WindowEvent::Ime(event) => {
+                    out.extend(matched(&mut ime, |e| e == event).map(Taken::Ime));
+                }
                 WindowEvent::KeyboardInput(k) => {
                     if let Some(ev) = matched(&mut keys, |ev| ev == k) {
                         out.push(Taken::Key(ev));
@@ -922,6 +935,8 @@ pub(crate) fn run_input_pass(
         }
         let ev = match taken {
             Taken::Key(ev) => ev,
+            #[cfg(target_os = "macos")]
+            Taken::Ime(_) => continue,
             // A pointer move's only handler is the UI's (`0x4945a0`); the wheel's ran above.
             Taken::Pointer(_) | Taken::CaptureLost | Taken::Wheel(_) => continue,
             Taken::Look(delta) => {
@@ -2672,6 +2687,137 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    fn ime_harness() -> (App, Entity) {
+        use bevy::window::{ExitCondition, PrimaryWindow, WindowPlugin};
+        let script = UiScript::new().unwrap();
+        script
+            .run(
+                r#"
+            Box = CreateFrame("EditBox", "Box", UIParent)
+            Box:SetFocus()
+            Box:SetScript("OnEnterPressed", function(self) SENT = self:GetText() end)
+        "#,
+            )
+            .unwrap();
+        let mut app = vm_harness(script);
+        app.add_plugins(WindowPlugin {
+            primary_window: None,
+            exit_condition: ExitCondition::DontExit,
+            ..default()
+        })
+        .init_resource::<crate::loading_screen::LoadingScreen>()
+        .init_resource::<crate::textinput::ime::ImeFocus>()
+        .add_systems(PostUpdate, crate::textinput::ime::sync);
+        crate::loading_screen::input::build(&mut app);
+        let window = app
+            .world_mut()
+            .spawn((
+                Window {
+                    focused: true,
+                    ..default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        app.update();
+        assert!(app.world().get::<Window>(window).unwrap().ime_enabled);
+        (app, window)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn post_ime(world: &mut World, event: bevy::window::Ime) {
+        world.write_message(event.clone());
+        world.write_message(bevy::window::WindowEvent::Ime(event));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ime_loading_cover_cancels_composition_and_swallows_commits_until_dismissed() {
+        use crate::loading_screen::LoadingScreen;
+        use bevy::window::Ime;
+        let (mut app, window) = ime_harness();
+        let mark = |s: &str| Ime::Preedit {
+            window,
+            value: s.into(),
+            cursor: None,
+        };
+        let commit = |s: &str| Ime::Commit {
+            window,
+            value: s.into(),
+        };
+        let composing = |app: &App| app.world().non_send_resource::<UiScript>().ime_composing();
+        post_ime(app.world_mut(), mark("ni"));
+        app.update();
+        assert!(composing(&app));
+
+        app.insert_resource(LoadingScreen::test_covering());
+        post_ime(app.world_mut(), commit("你"));
+        app.update();
+        assert!(app.world().resource::<Messages<Ime>>().is_empty());
+        assert!(!app.world().get::<Window>(window).unwrap().ime_enabled);
+        assert!(!composing(&app));
+        assert_eq!(lua_str(&app, "Box:GetText()"), "");
+        post_ime(app.world_mut(), mark("hao"));
+        post_ime(app.world_mut(), commit("好"));
+        app.update();
+
+        app.insert_resource(LoadingScreen::default());
+        app.update();
+        assert!(app.world().get::<Window>(window).unwrap().ime_enabled);
+        assert!(!composing(&app));
+        assert_eq!(lua_str(&app, "Box:GetText()"), "");
+        post_ime(app.world_mut(), commit("再见"));
+        app.update();
+        assert_eq!(lua_str(&app, "Box:GetText()"), "再见");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ime_events_follow_focus_and_preserve_commit_then_enter_order() {
+        use bevy::window::{Ime, WindowEvent};
+        let (mut app, window) = ime_harness();
+        let mark = |s: &str| Ime::Preedit {
+            window,
+            value: s.into(),
+            cursor: None,
+        };
+        let enter = KeyboardInput {
+            key_code: KeyCode::Enter,
+            logical_key: Key::Enter,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        };
+        let world = app.world_mut();
+        post_ime(world, mark("nihao"));
+        world.write_message(enter.clone());
+        world.write_message(WindowEvent::KeyboardInput(enter.clone()));
+        app.update();
+        assert_eq!(lua_str(&app, "SENT"), "");
+        assert_eq!(lua_str(&app, "Box:GetText()"), "");
+        let world = app.world_mut();
+        post_ime(world, mark(""));
+        post_ime(
+            world,
+            Ime::Commit {
+                window,
+                value: "你好".into(),
+            },
+        );
+        world.write_message(enter.clone());
+        world.write_message(WindowEvent::KeyboardInput(enter));
+        app.update();
+        assert_eq!(lua_str(&app, "SENT"), "你好");
+        app.world_mut()
+            .non_send_resource_mut::<UiScript>()
+            .run("Box:ClearFocus()")
+            .unwrap();
+        app.update();
+        assert!(!app.world().get::<Window>(window).unwrap().ime_enabled);
+    }
+
     /// Three bindings that log their runs in the order they ran.
     const ORDER_BINDINGS: &str = r#"<Bindings>
         <Binding name="LOGKEY" header="PROBE">ORDER = (ORDER or "") .. "k"</Binding>
@@ -2806,6 +2952,48 @@ mod tests {
         app.update();
         assert_eq!(lua_str(&app, "DOWN"), "down", "the frame took the press");
         assert_eq!(lua_str(&app, "ORDER"), "", "and the binding never ran");
+    }
+
+    #[test]
+    fn first_press_after_resize_uses_the_new_right_edge() {
+        use bevy::window::{PrimaryWindow, WindowResolution};
+        let mut script = core_script();
+        script.set_screen_size(1024.0, 768.0);
+        script
+            .run(
+                "local b = CreateFrame('Button', 'EDGEBOX')
+             b:SetWidth(40) b:SetHeight(40)
+             b:SetPoint('RIGHT', nil, 'RIGHT', -20, 0)
+             b:SetScript('OnMouseDown', function() DOWN = 'edge' end) b:Show()",
+            )
+            .unwrap();
+        script.resolve();
+        let mut app = vm_harness(script);
+        let id = app
+            .world_mut()
+            .spawn((
+                Window {
+                    resolution: WindowResolution::new(1024, 768),
+                    ..default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        app.update();
+        let mut window = app.world_mut().get_mut::<Window>(id).unwrap();
+        window.resolution = WindowResolution::new(5120, 2880).with_scale_factor_override(2.0);
+        let at = Vec2::new(
+            window.width() - 40.0 * window.height() / 768.0,
+            window.height() * 0.5,
+        );
+        window.set_cursor_position(Some(at));
+        app.world_mut().write_message(MouseButtonInput {
+            button: MouseButton::Left,
+            state: ButtonState::Pressed,
+            window: id,
+        });
+        app.update();
+        assert_eq!(lua_str(&app, "DOWN"), "edge");
     }
 
     /// Losing the capture with a drag going (`WM_CAPTURECHANGED`, posted at `0x869e00`) releases

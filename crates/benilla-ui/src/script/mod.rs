@@ -1482,6 +1482,8 @@ impl UiScript {
         }
         let mut model = self.model_mut();
         model.screen = new;
+        // A width-only resize moves right anchors under a stationary pointer.
+        model.cursor_walked = false;
         model.touch_layout();
         drop(model);
         // The implicit rects are in layout units, which follow the aspect.
@@ -1502,6 +1504,7 @@ impl UiScript {
         };
         let mut model = self.model_mut();
         model.ui_scale = Some(scale);
+        model.cursor_walked = false;
         model.set_frame_scale(h, scale);
         drop(model);
         // Every drawn size moved, so every text metric on the new raster is owed again.
@@ -1670,6 +1673,7 @@ impl UiScript {
             return false;
         }
         model.arena.set_shown(h, true);
+        model.ime_preedit.clear();
         model.focused_editbox = Some(h);
         true
     }
@@ -1971,6 +1975,9 @@ impl UiScript {
         if self.model_ref().window_focused != focused {
             let quiet = self.visual_epoch();
             let mut model = self.model_mut();
+            if !focused {
+                model.ime_preedit.clear();
+            }
             model.window_focused = focused;
             model.set_epoch(quiet);
         }

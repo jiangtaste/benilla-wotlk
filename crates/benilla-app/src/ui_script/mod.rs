@@ -413,6 +413,24 @@ pub(crate) fn seam_scale(window_h: f32) -> f32 {
     }
 }
 
+/// Input precedes the layer tick. If the window changed between frames the first
+/// press needs the same root and UIParent scale as the upcoming paint.
+fn sync_screen(script: &mut UiScript, size: Vec2, ui_scale: f32) -> bool {
+    let seam = seam_scale(size.y);
+    let resized = script.set_screen_size(
+        size.x / seam,
+        if size.y > 0.0 { size.y / seam } else { 768.0 },
+    );
+    if script.vm_kind() == benilla_ui::script::VmKind::InGame {
+        let rescaled = script.set_ui_scale(ui_scale);
+        if resized || rescaled {
+            manifest::on_screen_resized(script);
+            return true;
+        }
+    }
+    resized
+}
+
 /// The Lua UI host (a `NonSend` resource: an mlua VM is `!Send`) and its per-frame passes.
 pub(crate) struct UiScriptPlugin;
 

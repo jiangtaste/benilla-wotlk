@@ -60,6 +60,10 @@ pub(crate) fn model_frame_view(order: isize) -> impl Bundle {
         // Depth clears on the view's first use: the frame's depth clear (`0x6813b0` at
         // `0x95ff0a`, mask 2), its colour kept.
         model_frame_shape(),
+        // The UI can activate this camera during paint, after add_clusters
+        // skipped it while inactive. Even with ClusterConfig::None, extraction
+        // needs empty Clusters to build the first frame's mesh view bindings.
+        bevy::light::cluster::Clusters::default(),
         CameraRenderGraph::new(InlineViewGraph),
         Camera {
             order,
@@ -279,6 +283,28 @@ mod tests {
             unpublished, published,
             "the slot table written after the world publish reached the extract in the call"
         );
+    }
+
+    #[test]
+    fn late_ui_camera_activation_has_clusters_before_first_extract() {
+        use bevy::light::cluster::{add_clusters, ClusterConfig, Clusters};
+        let mut app = App::new();
+        let view = app.world_mut().spawn(model_frame_view(0)).id();
+        app.add_systems(PostUpdate, add_clusters);
+        app.update();
+        let world = app.world_mut();
+        let mut cam = world.get_mut::<Camera>(view).unwrap();
+        assert!(!cam.is_active);
+        assert!(aim_frame(&mut cam, Some(Viewport::default())));
+        assert!(matches!(
+            world.get::<ClusterConfig>(view),
+            Some(ClusterConfig::None)
+        ));
+        assert!(world
+            .get::<Clusters>(view)
+            .unwrap()
+            .clusterable_objects
+            .is_empty());
     }
 
     /// A settled model-frame camera takes the window's current target size inside the call, so

@@ -10,6 +10,25 @@
         `seterrorhandler` replaces the chain, as in 1.12.
     -->
     <Script><![CDATA[
+        -- Only the log's own labels are localized. Preserve each addon's diagnostic verbatim.
+        local language = GetLocale()
+        local labels = ({
+            zhCN = {
+                title = "脚本错误", clear = "清空", empty = "本次游戏未发生脚本错误。",
+                total = "共%d个错误", overflow = "共%d个错误（早期的%d个未保留）",
+                hint = "选择上方的一条记录，查看完整错误信息。", cleared = "脚本错误记录已清空。"
+            },
+            zhTW = {
+                title = "指令碼錯誤", clear = "清空", empty = "本次遊戲未發生指令碼錯誤。",
+                total = "共%d個錯誤", overflow = "共%d個錯誤（較早的%d個未保留）",
+                hint = "選擇上方的記錄以查看完整錯誤訊息。", cleared = "已清空指令碼錯誤記錄。"
+            }
+        })[language] or {
+            title = LUA_ERROR or "Script Errors", clear = CLEAR_ALL or "Clear",
+            empty = "No problems this session.", total = "%d problems", one = "1 problem",
+            overflow = "%d problems (%d older not kept)", hint = "Select a row above to read it in full.",
+            cleared = "Script log cleared."
+        }
         -- A pushable above every stock panel's, so a game window opening pushes the log aside.
         UIPanelWindows["BenillaScriptLogFrame"] = { area = "left", pushable = 9, whileDead = 1 }
 
@@ -78,13 +97,13 @@
 
             local summary
             if total == 0 then
-                summary = "No problems this session."
+                summary = labels.empty
             elseif total > shown then
-                summary = format("%d problems (%d older not kept)", total, total - shown)
-            elseif total == 1 then
-                summary = "1 problem"
+                summary = format(labels.overflow, total, total - shown)
+            elseif total == 1 and labels.one then
+                summary = labels.one
             else
-                summary = format("%d problems", total)
+                summary = format(labels.total, total)
             end
             getglobal("BenillaScriptLogSummary"):SetText(summary)
 
@@ -142,7 +161,7 @@
                 end
             end
             if text == "" then
-                text = "Select a row above to read it in full."
+                text = labels.hint
             end
             local box = getglobal("BenillaScriptLogDetailText")
             if text ~= box.shown then
@@ -177,6 +196,9 @@
         end
 
         function BenillaScriptLogFrame_OnLoad()
+            BenillaScriptLogTitle:SetText(labels.title)
+            BenillaScriptLogClearButton:SetText(labels.clear)
+            BenillaScriptLogCloseBottomButton:SetText(CLOSE or "Close")
             -- Masks the square icon to the portrait ring.
             SetPortraitToTexture("BenillaScriptLogFramePortrait",
                 "Interface\\Icons\\INV_Misc_Note_01")
@@ -205,7 +227,7 @@
             if getglobal("BenillaScriptLogFrame"):IsVisible() then
                 BenillaScriptLog_Update()
             end
-            DEFAULT_CHAT_FRAME:AddMessage("Script log cleared.", 1.0, 1.0, 0.0)
+            DEFAULT_CHAT_FRAME:AddMessage(labels.cleared, 1.0, 1.0, 0.0)
         end
     ]]></Script>
 

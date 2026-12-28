@@ -725,8 +725,8 @@ struct BatchPools {
     overlay_slot: Vec<Option<(u32, u32)>>,
     /// The append lane as of the last rebuild or incremental pan.
     overlay_base: Vec<UiQuad>,
-    /// The window size the last rebuild mapped to world space with.
-    window: Vec2,
+    /// Positions use logical dimensions and the clip rectangles use physical pixels.
+    raster: Option<crate::ui_script::FrameRaster>,
 }
 
 /// The [`UiQuadMaterial::uv_clamp`] that clamps neither axis: `min > max` turns an axis off.
@@ -772,14 +772,12 @@ fn quad_world_positions(rect: Rect, rotation: f32, window: Vec2) -> [[f32; 2]; 4
 fn pan_overlays_frame(
     pools: &mut BatchPools,
     overlays: &[UiQuad],
-    window: Option<Vec2>,
+    window: Vec2,
     frame: &mut UiDrawFrame,
 ) -> bool {
-    let Some(window) =
-        window.filter(|w| *w == pools.window && overlays.len() == pools.overlay_base.len())
-    else {
+    if overlays.len() != pools.overlay_base.len() {
         return false;
-    };
+    }
     let mut updates: Vec<(usize, u32)> = Vec::new();
     for (i, (now, then)) in overlays.iter().zip(&pools.overlay_base).enumerate() {
         if now == then {
@@ -886,11 +884,16 @@ fn rebuild_ui_mesh(
             .map_or(0, |t| t.elapsed().as_micros())
     };
     let q = quads.as_mut();
-    let window_size =
-        crate::ui_script::frame_raster(pass.as_deref(), windows.single().ok()).map(|r| r.logical);
+    let Some(raster) = crate::ui_script::frame_raster(pass.as_deref(), windows.single().ok())
+    else {
+        pools.raster = None;
+        retire_frame(&mut pools, &mut frame);
+        return;
+    };
     if !q.dirty
+        && pools.raster == Some(raster)
         && (q.overlays == q.last_overlays
-            || pan_overlays_frame(&mut pools, &q.overlays, window_size, &mut frame))
+            || pan_overlays_frame(&mut pools, &q.overlays, raster.logical, &mut frame))
     {
         if q.overlays != q.last_overlays {
             q.last_overlays.clone_from(&q.overlays);
@@ -938,10 +941,11 @@ fn rebuild_ui_mesh(
     q.dirty = false;
     q.last_overlays.clone_from(&q.overlays);
 
-    let (Ok(window), Some(white)) = (windows.single(), white) else {
+    let Some(white) = white else {
         retire_frame(&mut pools, &mut frame);
         return;
     };
+    pools.raster = Some(raster);
     let lanes_empty = q.quads.is_empty() && q.overlays.is_empty();
     if lanes_empty {
         retire_frame(&mut pools, &mut frame);
@@ -950,7 +954,7 @@ fn rebuild_ui_mesh(
 
     // Screen px (y-down, top-left origin) to the camera's world space (y-up, centred): the default
     // `OrthographicProjection`, one unit per logical px.
-    let (half_w, half_h) = (window.width() * 0.5, window.height() * 0.5);
+    let (half_w, half_h) = (raster.logical.x * 0.5, raster.logical.y * 0.5);
     let to_world = move |p: Vec2| Vec2::new(p.x - half_w, half_h - p.y);
 
     // Stable, so equal keys keep producer order, the base lane before the append lane.
@@ -974,8 +978,7 @@ fn rebuild_ui_mesh(
     if *UI_PROBE {
         info!(
             "ui probe: window {}x{} logical",
-            window.width(),
-            window.height()
+            raster.logical.x, raster.logical.y
         );
         for (_, q) in &sorted {
             info!(
@@ -1092,7 +1095,7 @@ fn rebuild_ui_mesh(
         draws: Vec::with_capacity(runs.len()),
         slots,
     };
-    let scale = window.scale_factor();
+    let scale = raster.scale_factor;
     let mut run_vertex_base: Vec<Option<u32>> = vec![None; runs.len()];
     let mut overlay_slots: Vec<Option<(u32, u32)>> = vec![None; q.overlays.len()];
 
@@ -1170,7 +1173,6 @@ fn rebuild_ui_mesh(
 
     pools.overlay_slot = overlay_slots;
     pools.overlay_base.clone_from(&q.overlays);
-    pools.window = Vec2::new(window.width(), window.height());
     pools.quad_map = placed
         .into_iter()
         .map(|p| p.and_then(|(run, local_v)| run_vertex_base[run as usize].map(|b| b + local_v)))
@@ -1213,6 +1215,38 @@ mod tests {
         });
         quads.dirty = true;
         app
+    }
+
+    #[test]
+    fn a_clean_quad_stays_under_its_hit_rect_across_resize_and_dpi_changes() {
+        let mut app = rebuild_app();
+        app.update();
+        for (w, h, dpi) in [
+            (1920, 1080, 1.0),
+            (3840, 2160, 2.0),
+            (5120, 2880, 2.0),
+            (1600, 900, 2.0),
+        ] {
+            let world = app.world_mut();
+            let mut window = world.query::<&mut Window>().single_mut(world).unwrap();
+            window.resolution =
+                bevy::window::WindowResolution::new(w, h).with_scale_factor_override(dpi);
+            let half = window.size() * 0.5;
+            let before = app.world().resource::<UiDrawFrame>().geom_gen;
+            app.update();
+            let frame = app.world().resource::<UiDrawFrame>();
+            assert_ne!(frame.geom_gen, before);
+            let center = frame
+                .vertices
+                .iter()
+                .map(|v| Vec2::from(v.pos))
+                .sum::<Vec2>()
+                / frame.vertices.len() as f32;
+            assert_eq!(center, Vec2::new(32.0 - half.x, half.y - 32.0));
+            let after = frame.geom_gen;
+            app.update();
+            assert_eq!(app.world().resource::<UiDrawFrame>().geom_gen, after);
+        }
     }
 
     /// The WorldFrame's region mirrored ÷G44/÷G48 is the viewport, inclusive. The last row is a

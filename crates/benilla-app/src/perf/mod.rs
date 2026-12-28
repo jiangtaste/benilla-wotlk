@@ -1,5 +1,5 @@
-//! Performance instrumentation and the standing dev HUD ([`PerfPlugin`]), plus the one
-//! instrument that ships to players, the FPS journal ([`FpsJournalPlugin`]).
+//! Performance instrumentation and the standing dev HUD ([`PerfPlugin`]), plus the
+//! player FPS journal ([`FpsJournalPlugin`]) and its macOS frame-time summaries.
 //!
 //! The HUD is the always-on cost pill (top-center), toggled by the dev chord + `P`. While synced,
 //! wall frame time measures the display's present grant, not our cost, so the pill's headline is
@@ -13,7 +13,7 @@
 //! - [`stall`]: the stuck-main-thread self-sampler (macOS),
 //! - [`census`]: the env-gated premise counters.
 //!
-//! `clock` and `journal` compile in the player build; everything else is
+//! `clock`, `journal` and macOS `frame_summary` compile in the player build. Everything else is
 //! `#[cfg(feature = "dev")]`, and the journal depends on nothing on the dev side.
 //!
 //! Apple GPUs lack `TIMESTAMP_QUERY_INSIDE_PASSES`, so bevy's render diagnostics carry CPU spans
@@ -27,6 +27,8 @@ mod census;
 mod clock;
 #[cfg(feature = "dev")]
 mod crash_inject;
+#[cfg(any(test, all(target_os = "macos", not(feature = "dev"))))]
+mod frame_summary;
 #[cfg(feature = "dev")]
 mod gpu;
 #[cfg(feature = "dev")]
@@ -70,7 +72,7 @@ pub struct PerfPlugin;
 #[cfg(feature = "dev")]
 impl Plugin for PerfPlugin {
     fn build(&self, app: &mut App) {
-        // Bevy's render-pass diagnostics are registered by `FpsJournalPlugin`, in every build.
+        // Bevy's render-pass diagnostics are registered by `FpsJournalPlugin` in dev builds.
         main_split::plugin(app);
         app.init_resource::<stats::FrameStats>()
             .init_resource::<PerfHud>()

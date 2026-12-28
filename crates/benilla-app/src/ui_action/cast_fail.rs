@@ -300,7 +300,13 @@ impl FailArgs<'_> {
     /// here, because it is the id vmangos sends (`Spell.cpp:4426`). `0x5d` has no such stand-in:
     /// vmangos takes its area from its own `spell_area` table (`Spell.cpp:4429`), which `Spell.dbc`
     /// does not carry.
-    fn fill(&self, caster: Caster, reason: u8, spell: Option<&SpellDisplay>) -> Fill {
+    fn fill(
+        &self,
+        caster: Caster,
+        reason: u8,
+        spell: Option<&SpellDisplay>,
+        get: &dyn Fn(&str) -> Option<String>,
+    ) -> Fill {
         let named = |name: Option<&str>| match name {
             Some(name) => Fill::Filled(name.to_string()),
             None => Fill::Template,
@@ -317,7 +323,7 @@ impl FailArgs<'_> {
                     .or_else(|| spell.map(|d| d.requires_spell_focus).filter(|&id| id != 0));
                 named(id.and_then(|id| self.focus?.name(id)))
             }
-            0x56 => self.shapeshift_forms(caster, spell),
+            0x56 => self.shapeshift_forms(caster, spell, get),
             // `TOTEM_CATEGORY` (12340's 130, `0x808200`), the player's arm only: the category the
             // word names; a word with no row ends the cast with no line.
             0x9C if caster == Caster::Player => self
@@ -331,9 +337,14 @@ impl FailArgs<'_> {
     /// `0x56` ONLY_SHAPESHIFT, "Must be in Cat Form": no wire word, but the spell's own `Stances`
     /// mask (`SpellRec+0x2c`), each set bit `b` naming the DBC's row `b`, which in 1.12's file is
     /// form id `b+1`. Empty names are skipped (1.12 ships fourteen) and the rest joined with
-    /// `", "`. It never tests `StancesNot`, nor the permissive `AttributesEx2` bit `0x80000` the
+    /// the locale's separator. It never tests `StancesNot`, nor the permissive `AttributesEx2` bit `0x80000` the
     /// tooltip honours. No spell, no DBC or no name is [`Fill::Nothing`].
-    fn shapeshift_forms(&self, caster: Caster, spell: Option<&SpellDisplay>) -> Fill {
+    fn shapeshift_forms(
+        &self,
+        caster: Caster,
+        spell: Option<&SpellDisplay>,
+        get: &dyn Fn(&str) -> Option<String>,
+    ) -> Fill {
         let (Some(forms), Some(stances)) = (self.forms, spell.map(|d| d.stances)) else {
             return Fill::Nothing;
         };
@@ -348,7 +359,7 @@ impl FailArgs<'_> {
             Caster::Pet => named.next().map(str::to_string),
             Caster::Player => {
                 let all: Vec<&str> = named.collect();
-                (!all.is_empty()).then(|| all.join(", "))
+                (!all.is_empty()).then(|| benilla_ui::strings::game::list(get, &all))
             }
         }
         .map_or(Fill::Nothing, Fill::Filled)
@@ -534,8 +545,9 @@ pub(super) fn cast_fail_text(
     }
     // The passthrough: errorId `0x2c` displays the key's string as is.
     if key.is_none() {
+        let label = get_text("SPELL_FAILED_UNKNOWN").unwrap_or_else(|| "Spell failed".into());
         return Some(CastFailLine::passthrough(format!(
-            "Spell failed ({reason:#04x})"
+            "{label} ({reason:#04x})"
         )));
     }
     let text = raw?;
@@ -561,7 +573,7 @@ pub(super) fn cast_fail_text(
         }
     }
     // The argument arms.
-    match args.fill(caster, reason, spell) {
+    match args.fill(caster, reason, spell, get) {
         Fill::Filled(name) => return Some(line(text.replace("%s", &name))),
         // The epilogue skips the log too.
         Fill::Nothing => return None,
@@ -579,7 +591,7 @@ pub(super) fn exits_quietly(
 ) -> bool {
     match reason {
         0x02 => full_power_noun(args.own_power, get).is_none(),
-        0x56 | 0x9C => matches!(args.fill(Caster::Player, reason, spell), Fill::Nothing),
+        0x56 | 0x9C => matches!(args.fill(Caster::Player, reason, spell, get), Fill::Nothing),
         _ => false,
     }
 }

@@ -43,11 +43,21 @@ pub(crate) fn on_cvar(ev: On<crate::cvars::CvarChanged>, mut journal: ResMut<Fps
 
 impl Plugin for FpsJournalPlugin {
     fn build(&self, app: &mut App) {
-        // Bevy's per-pass render diagnostics, the source of the GPU columns and of Tracy's GPU
-        // zones, registered in every build; `bevy/trace_tracy` registers it itself first.
-        if !app.is_plugin_added::<RenderDiagnosticsPlugin>() {
+        // Apple Silicon lacks in-pass timestamps. Avoid collecting unused render
+        // spans and mapping a readback buffer every frame in the player build.
+        if !cfg!(all(
+            target_os = "macos",
+            target_arch = "aarch64",
+            not(feature = "dev")
+        )) && !app.is_plugin_added::<RenderDiagnosticsPlugin>()
+        {
             app.add_plugins(RenderDiagnosticsPlugin);
         }
+        #[cfg(any(test, all(target_os = "macos", not(feature = "dev"))))]
+        app.add_systems(
+            PostUpdate,
+            super::frame_summary::sample.in_set(crate::game_loop::RenderStep::Read),
+        );
         app.init_resource::<FpsJournalSetting>()
             .add_observer(on_cvar)
             .insert_resource(FpsJournal {

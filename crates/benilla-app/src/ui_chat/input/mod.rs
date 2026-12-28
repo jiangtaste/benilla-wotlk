@@ -584,10 +584,12 @@ fn chat_arm(
                             .send(ClientCommand::GroupSetLeader { guid: m.guid });
                     }
                     None => {
-                        // `ERR_TARGET_NOT_IN_GROUP_S` (`GlobalStrings.lua:1861`).
+                        let template =
+                            benilla_ui::strings::global(script.lua(), "ERR_TARGET_NOT_IN_GROUP_S")
+                                .unwrap_or_else(|| "%s is not in your party.".into());
                         script.push_event(super::event::ChatEvent::text_only(
                             super::event::ChatEventKind::System,
-                            format!("{name} is not in your party."),
+                            benilla_ui::strings::fill(&template, &[(&name).into()]),
                         ));
                     }
                 }
@@ -622,41 +624,22 @@ fn chat_arm(
         ParsedChat::Pvp => {
             let _ = commands.0.send(ClientCommand::TogglePvp);
         }
-        ParsedChat::Help => {
-            // benilla's own summary, for a line that skipped the edit box; a typed `/help`
-            // runs the stock `ChatFrame_DisplayHelpText`.
-            for line in [
-                "Chat: /s /y /p /g /o /raid /rw /bg, /w <name>, /r, /e",
-                "Channels: /join <name> [pw], /leave <name>, /chatlist <name>",
-                "Party: /invite /uninvite /promote [name — bare uses your target]",
-                "Loot: /ffa /roundrobin /master <name>",
-                "Duel: /duel [name — bare uses your target], /forfeit (/concede /yield)",
-                "Social: /who [filter], /friends, /ignore, /trade, /inspect",
-                "Emotes: /sit /stand /sleep /kneel and every /wave-style emote",
-                "Spells: /cast <name> [(Rank N)]",
-                "Macros: /macro (/m) opens the window, /macrohelp explains them",
-                "Misc: /afk, /dnd, /random [min] [max], /played, /logout, /quit",
-                "Instruments: /shot, /liquid, /reaction, /castvis, /chattest, /partytest",
-            ] {
+        // Follow the stock help functions: the language pack owns the number of lines.
+        ParsedChat::Help | ParsedChat::MacroHelp => {
+            let prefix = if matches!(parsed, ParsedChat::Help) {
+                "HELP_TEXT_LINE"
+            } else {
+                "MACRO_HELP_TEXT_LINE"
+            };
+            for i in 1..=256 {
+                let Some(line) = benilla_ui::strings::global(script.lua(), &format!("{prefix}{i}"))
+                else {
+                    break;
+                };
                 script.push_event(super::event::ChatEvent::text_only(
                     super::event::ChatEventKind::System,
-                    line.to_string(),
+                    line,
                 ));
-            }
-        }
-        // `ChatFrame_DisplayMacroHelpText` (`ChatFrame.lua:1695`), off the VM's GlobalStrings.
-        ParsedChat::MacroHelp => {
-            for i in 1..=5 {
-                let key = format!("MACRO_HELP_TEXT_LINE{i}");
-                let Ok(line) = script.lua().globals().get::<String>(key.as_str()) else {
-                    continue;
-                };
-                if !line.is_empty() {
-                    script.push_event(super::event::ChatEvent::text_only(
-                        super::event::ChatEventKind::System,
-                        line,
-                    ));
-                }
             }
         }
         // `DoEmote`: the gates in the client's order, then posture and packet.

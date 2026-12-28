@@ -231,6 +231,23 @@ impl Addon {
                     }
                     None => script.run_chunk_named(&bytes, &chunk_name),
                 };
+                // Apply the UI layer's locale corrections before XML copies a label.
+                // A folder addon with a similarly named file never enters this path.
+                let res = res.and_then(|()| {
+                    use benilla_ui::strings::labels::{supplement, Table};
+                    if matches!(self.source, Source::Chain)
+                        && addon_table.is_none()
+                        && super::manifest::layer_enabled()
+                    {
+                        if path.eq_ignore_ascii_case("Interface/FrameXML/GlobalStrings.lua") {
+                            return supplement(script.lua(), Table::Game);
+                        }
+                        if path.eq_ignore_ascii_case("Interface/GlueXML/GlueStrings.lua") {
+                            return supplement(script.lua(), Table::Login);
+                        }
+                    }
+                    Ok(())
+                });
                 match res {
                     Ok(()) => info!("ui_script: {}/{file} ran", self.name),
                     Err(e) => {

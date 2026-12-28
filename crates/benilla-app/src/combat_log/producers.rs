@@ -12,7 +12,8 @@ use bevy::prelude::*;
 
 use super::entries::{self, FlagInputs, NewEntry};
 use crate::combat_text::{
-    damage_color, miss_word, CombatTextSpawn, DamageSource, DamageTextGates, COLOR_PET_MELEE_ORANGE,
+    damage_color, CombatTextLabels, CombatTextSpawn, DamageSource, DamageTextGates,
+    COLOR_PET_MELEE_ORANGE,
 };
 use crate::names::NameCache;
 use crate::net::{GuidIndex, NetCommands, ObjectStore, Reputations, SelfGuid};
@@ -214,6 +215,7 @@ impl LogCtx<'_, '_> {
 pub(crate) struct LogOut<'w> {
     backdate: Res<'w, super::entries::CombatLogBackdate>,
     gates: Res<'w, DamageTextGates>,
+    labels: Res<'w, CombatTextLabels>,
     text: MessageWriter<'w, CombatTextSpawn>,
     pub(crate) chat: ResMut<'w, crate::ui_script::live::UiEvents>,
 }
@@ -348,7 +350,7 @@ impl Log<'_, '_> {
         let Some((anchor, color)) = self.world_color(target, source, melee, periodic) else {
             return;
         };
-        if let Some((word, category)) = miss_word(code) {
+        if let Some((word, category)) = self.out.labels.miss_word(code) {
             self.out.text.write(CombatTextSpawn {
                 anchor,
                 text: word.to_string(),

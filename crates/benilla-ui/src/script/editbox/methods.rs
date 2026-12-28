@@ -111,22 +111,33 @@ pub(in crate::script) fn install(lua: &Lua) -> mlua::Result<()> {
 
     crate::script::font::install_frame_indented_wrap(lua, &m, false)?;
     // IsInIMECompositionMode (`0x976940`): 1 while an IME composition is open (`+0x354`), else
-    // nil; with no IME, as here, never.
+    // nil. The host owns the marked text until it is committed.
     m.set(
         "IsInIMECompositionMode",
         lua.create_function(|lua, this: Table| {
-            frame_handle_of(lua, &this)?;
-            Ok(Value::Nil)
+            let h = frame_handle_of(lua, &this)?;
+            let model = lua
+                .app_data_ref::<crate::script::ModelCell>()
+                .expect("model app_data");
+            Ok(
+                if model.focused_editbox == Some(h) && !model.ime_preedit.is_empty() {
+                    Value::Integer(1)
+                } else {
+                    Value::Nil
+                },
+            )
         })?,
     )?;
 
-    // GetInputLanguage/ToggleInputLanguage: the IME's input language, not the chat language. With
-    // no IME, as here, the answer is "ROMAN" and the toggle does nothing.
+    // macOS owns source switching. ChatFrame reads this on show and on source changes.
     m.set(
         "GetInputLanguage",
         lua.create_function(|lua, this: Table| {
             frame_handle_of(lua, &this)?;
-            Ok("ROMAN")
+            let model = lua
+                .app_data_ref::<crate::script::ModelCell>()
+                .expect("model app_data");
+            Ok(model.input_language)
         })?,
     )?;
     m.set(

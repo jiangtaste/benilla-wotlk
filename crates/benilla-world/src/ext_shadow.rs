@@ -769,8 +769,8 @@ fn narrow_cascade_frusta(
                     *frustum = empty_frustum();
                 } else if i > 0 && plan.split {
                     continue;
-                } else if let Some(narrowed) = narrowed_cull(&map.clip_from_world, &corners, pad) {
-                    *frustum = narrowed;
+                } else {
+                    *frustum = narrowed_cull(&map.clip_from_world, &corners, pad);
                 }
             }
         }
@@ -786,12 +786,9 @@ fn empty_frustum() -> Frustum {
 }
 
 /// A map's cull frustum shrunk to the clip-space XY rect of the camera frustum's corners, padded
-/// and clamped to the map; `None` when the camera's rect misses the map.
-fn narrowed_cull(
-    clip_from_world: &Mat4,
-    corners: &[bevy::math::Vec3A; 8],
-    pad: f32,
-) -> Option<bevy::camera::primitives::Frustum> {
+/// and clamped to the map. A miss has no visible receivers and must not fall
+/// back to submitting casters for the entire map.
+fn narrowed_cull(clip_from_world: &Mat4, corners: &[bevy::math::Vec3A; 8], pad: f32) -> Frustum {
     let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
     for c in corners {
         let p = clip_from_world.project_point3(Vec3::from(*c)).truncate();
@@ -801,7 +798,7 @@ fn narrowed_cull(
     let lo = (lo - pad).max(Vec2::NEG_ONE);
     let hi = (hi + pad).min(Vec2::ONE);
     if hi.x <= lo.x || hi.y <= lo.y {
-        return None;
+        return empty_frustum();
     }
     // Clip XY [lo, hi] onto [-1, 1]; depth and w untouched.
     let scale = 2.0 / (hi - lo);
@@ -812,9 +809,7 @@ fn narrowed_cull(
         Vec4::new(0.0, 0.0, 1.0, 0.0),
         Vec4::new(offset.x, offset.y, 0.0, 1.0),
     );
-    Some(bevy::camera::primitives::Frustum::from_clip_from_world(
-        &(remap * *clip_from_world),
-    ))
+    Frustum::from_clip_from_world(&(remap * *clip_from_world))
 }
 
 /// The map entity a part belongs to.
@@ -2051,6 +2046,22 @@ mod tests {
         let f = empty_frustum();
         let aabb = Aabb::from_min_max(Vec3::splat(-1e4), Vec3::splat(1e4));
         assert!(!f.intersects_obb(&aabb, &bevy::math::Affine3A::IDENTITY, false, true));
+    }
+
+    #[test]
+    fn a_shadow_map_outside_the_padded_view_has_no_casters() {
+        let corners = [bevy::math::Vec3A::new(1.01, 0.0, 0.5); 8];
+        let bounds = Aabb::from_min_max(Vec3::splat(-2.0), Vec3::splat(2.0));
+        let admits = |pad| {
+            narrowed_cull(&Mat4::IDENTITY, &corners, pad).intersects_obb(
+                &bounds,
+                &bevy::math::Affine3A::IDENTITY,
+                false,
+                true,
+            )
+        };
+        assert!(!admits(0.005));
+        assert!(admits(0.02));
     }
 
     #[test]

@@ -620,6 +620,8 @@ pub struct EditBoxTextUi {
     pub target: crate::order::ZTarget,
     /// The scroll window's start, a display byte offset; always 0 for a multiline box.
     pub display_from: usize,
+    /// A transient composition preview. Never enters the edit buffer or Lua's GetText.
+    pub preedit: String,
     /// Multiline: the whole wrapped block draws, caret and selection seated by `(row, x)`.
     pub multi_line: bool,
     /// Caret x in px from the drawn window's text origin (multiline: from the row's origin).

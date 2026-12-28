@@ -25,7 +25,7 @@ use bevy::input::mouse::{
 };
 use bevy::math::DVec2;
 use bevy::prelude::*;
-use bevy::window::{CursorLeft, CursorMoved, PrimaryWindow};
+use bevy::window::{CursorLeft, CursorMoved, Ime, PrimaryWindow};
 
 use super::LoadingScreen;
 
@@ -96,6 +96,7 @@ where
 #[derive(bevy::ecs::system::SystemParam)]
 struct RawInput<'w> {
     keyboard: ResMut<'w, Messages<KeyboardInput>>,
+    ime: ResMut<'w, Messages<Ime>>,
     buttons: ResMut<'w, Messages<MouseButtonInput>>,
     motion: ResMut<'w, Messages<MouseMotion>>,
     wheel: ResMut<'w, Messages<MouseWheel>>,
@@ -105,6 +106,7 @@ struct RawInput<'w> {
 impl RawInput<'_> {
     fn drain(&mut self) {
         self.keyboard.clear();
+        self.ime.clear();
         self.buttons.clear();
         self.motion.clear();
         self.wheel.clear();
@@ -188,7 +190,7 @@ fn swallow_input_under_the_cover(
 
 /// Wire the gate; called by [`super::LoadingScreenPlugin`] so the cover and its input rule are
 /// never registered apart.
-pub(super) fn build(app: &mut App) {
+pub(crate) fn build(app: &mut App) {
     app.init_resource::<CoveredPointer>().add_systems(
         PreUpdate,
         swallow_input_under_the_cover

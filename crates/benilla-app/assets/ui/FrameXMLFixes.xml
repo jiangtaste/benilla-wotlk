@@ -41,15 +41,266 @@
                 return not (_G["CHAT_" .. token .. "_NOTICE_BN"] or _G["CHAT_" .. token .. "_NOTICE"])
             end)
         end
-
-        -- Deviation: hides Mac Options on the game menu so every platform shows the same menu.
-        -- On macOS the stock OnLoad shows GameMenuButtonMacOptions, grows GameMenuFrame from 240
-        -- to 266 and anchors GameMenuButtonUIOptions under it (GameMenuFrame.xml:109-118), but
-        -- benilla has neither the movie recorder nor the music player remote (docs/DEVIATIONS.md).
-        if GameMenuButtonMacOptions and GameMenuButtonMacOptions:IsShown() then
-            GameMenuButtonMacOptions:Hide()
-            GameMenuFrame:SetHeight(GameMenuFrame:GetHeight() - 26)
-            GameMenuButtonUIOptions:SetPoint("TOP", GameMenuButtonSoundOptions, "BOTTOM", 0, -1)
+    ]]></Script>
+    <Script><![CDATA[
+        -- Local macOS controls. The stock UI scale and sound gates remain authoritative.
+        if not IsMacClient() or not GameMenuButtonMacOptions then return end
+        local cn = GetLocale()=="zhCN" or GetLocale()=="zhTW"
+        local function tr(a,b) return cn and a or b end
+        local p=CreateFrame("Frame","BenillaMacPanel",UIParent)
+        p:Hide()
+        p:SetFrameStrata("DIALOG")
+        p:EnableMouse(true)
+        p:SetSize(414,474)
+        p:SetPoint("CENTER")
+        p:SetBackdrop({bgFile="Interface\\DialogFrame\\UI-DialogBox-Background",
+            edgeFile="Interface\\DialogFrame\\UI-DialogBox-Border",edgeSize=32,tile=true,tileSize=32,
+            insets={left=11,right=12,top=12,bottom=11}})
+        p.name=tr("macOS 设置","macOS")
+        local function label(parent,style,x,y,v)
+            local t=parent:CreateFontString(nil,"OVERLAY",style)
+            t:SetPoint("TOPLEFT",x,-y)
+            t:SetText(v)
+            return t
         end
+        label(p,"GameFontNormalLarge",22,16,p.name)
+        local function button(x,y,w)
+            local b=CreateFrame("Button",nil,p,"UIPanelButtonTemplate")
+            b:SetPoint("TOPLEFT",x,-y)
+            b:SetWidth(w)
+            b:SetHeight(24)
+            return b
+        end
+        local values,rows={},{}
+        local off=tr("关","Off")
+        local auto=tr("默认","Default")
+        local function caption(r)
+            local v=values[r.key]
+            local str=(r.labels and r.labels[v]) or tostring(v)..r.unit
+            r.button:SetText(str)
+        end
+        local function row(y,key,title,list,unit,labels)
+            label(p,"GameFontHighlight",24,y+5,title)
+            local r={key=key,button=button(260,y,129),unit=unit or "",labels=labels}
+            p[key]=r.button
+            r.button:SetScript("OnClick",function()
+                local nextIndex=1
+                for i,k in ipairs(list) do if values[key]==k then nextIndex=i%#list+1 end end
+                values[key]=list[nextIndex]
+                caption(r)
+            end)
+            rows[#rows+1]=r
+        end
+        local onoff={[0]=off,[1]=tr("开","On")}
+        local sizes={0,11,12,13,14,15,16,17,18,20,22}
+        row(45,"maxFPSBk",tr("后台帧率上限","Background frame limit"),{15,30,60,0}," FPS",{[0]=off})
+        row(74,"benillaDynamic",tr("动态分辨率目标","Dynamic resolution target"),{0,30,45,60,90,120}," FPS",{[0]=off})
+        row(103,"benillaHUD",tr("帧率、帧时间、延迟和渲染尺寸","Performance display"),{0,1},"",onoff)
+        row(132,"uiScale",tr("独立界面缩放","Interface scale"),{0,75,85,90,95,100,105,110,115,120,125,135,150},"%",{[0]=auto})
+        row(161,"benillaChatSize",tr("聊天字号","Chat font"),sizes,"",{[0]=auto})
+        row(190,"benillaQuestSize",tr("任务字号","Quest font"),sizes,"",{[0]=auto})
+        row(219,"benillaTipSize",tr("提示框字号","Tooltip font"),sizes,"",{[0]=auto})
+        row(248,"benillaNotify",tr("后台通知（密语、组队、排队）","Background notifications"),{0,1},"",onoff)
+        row(277,"benillaBackgroundGain",tr("后台音量比例","Background volume"),{0,10,25,50,75,100},"%",{[0]=tr("静音","Muted")})
+        row(306,"benillaRemember",tr("按显示器和分辨率记忆布局","Remember per display"),{0,1},"",onoff)
+        local save=button(24,343,174)
+        local restore=button(216,343,174)
+        save:SetText(tr("保存当前布局","Save layout"))
+        restore:SetText(tr("恢复已存布局","Load layout"))
+        label(p,"GameFontHighlightSmall",24,379,tr("聊天、地图和头像位置按屏幕保存。","Saves chat, map and unit frame positions."))
+        -- The Chinese UI fonts lack U+2318. Draw the Command key's four loops with
+        -- solid UI textures so the symbol scales with the panel on any font pack.
+        local shortcuts=label(p,"GameFontHighlightSmall",46,400,
+            tr("Cmd+C 复制    Cmd+X 剪切    Cmd+V 粘贴    Cmd+A 全选",
+               "Cmd+C Copy    Cmd+X Cut    Cmd+V Paste    Cmd+A Select all"))
+        local function stroke(x,y,w,h)
+            local t=p:CreateTexture(nil,"OVERLAY")
+            t:SetTexture(1,0.82,0,1)
+            t:SetPoint("TOPLEFT",shortcuts,"LEFT",x-22,8-y)
+            t:SetWidth(w)
+            t:SetHeight(h)
+        end
+        for _,i in ipairs({4,10}) do
+            stroke(i,1,2,14)
+            stroke(1,i,14,2)
+        end
+        for _,x in ipairs({0,10}) do
+            for _,y in ipairs({0,10}) do
+                stroke(x+1,y==0 and 0 or 14,4,2)
+                stroke(x==0 and 0 or 14,y+1,2,4)
+            end
+        end
+        local function fill(defaults)
+            local read=defaults and GetCVarDefault or GetCVar
+            for _,r in ipairs(rows) do
+                local k=r.key
+                local v=tonumber(read(k)) or 0
+                if k=="uiScale" then v=read("useUiScale")=="1" and math.floor(v*100+0.5) or 0 end
+                if k=="benillaBackgroundGain" then v=read("Sound_EnableSoundWhenGameIsInBG")=="1" and math.floor(v*100+0.5) or 0 end
+                values[k]=v
+                caption(r)
+            end
+        end
+        local defaults
+        p.refresh=function() fill(defaults) end
+        p.cancel=function() defaults=nil; fill(false) end
+        p.default=function() defaults=true; fill(true) end
+        local old={}
+        local function resize(f,size)
+            if not f or not f.GetFont or not f.SetFont then return end
+            local path,h,flags=f:GetFont()
+            if not path or not h then return end
+            if size>0 then
+                old[f]=old[f] or {path,h,flags}
+                f:SetFont(path,size,flags or "")
+            elseif old[f] then
+                f:SetFont(unpack(old[f]))
+                old[f]=nil
+            end
+        end
+        local function fonts()
+            local chat=tonumber(GetCVar("benillaChatSize")) or 0
+            local quest=tonumber(GetCVar("benillaQuestSize")) or 0
+            local tip=tonumber(GetCVar("benillaTipSize")) or 0
+            for i=1,NUM_CHAT_WINDOWS or 10 do resize(_G["ChatFrame"..i],chat) end
+            for _,v in ipairs({"QuestFont","QuestFontNormalLarge","QuestFontHighlight","QuestFontNormalSmall","QuestFont_Shadow_Huge","QuestInfoDescriptionText","QuestInfoObjectivesText","QuestProgressText","QuestRewardText"}) do resize(_G[v],quest) end
+            for _,v in ipairs({"GameTooltipText","GameTooltipTextSmall","GameTooltipHeaderText"}) do resize(_G[v],tip) end
+        end
+        local function displayKey()
+            return BenillaMacDisplay or ("default-"..math.floor(GetScreenWidth()).."x"..math.floor(GetScreenHeight()))
+        end
+        local windows={"ChatFrame1","MinimapCluster","PlayerFrame","TargetFrame","FocusFrame","WorldMapFrame"}
+        local function snapshot()
+            local out={}
+            for i,k in ipairs(windows) do
+                local f=_G[k]
+                if f and f:IsVisible() then
+                    local x,y=f:GetCenter()
+                    if x and y then
+                        local scale=f:GetEffectiveScale()/UIParent:GetEffectiveScale()
+                        out[#out+1]=string.format("%d,%d,%d",i,x*scale+0.5,y*scale+0.5)
+                    end
+                end
+            end
+            return table.concat(out,"/")
+        end
+        local function store(key,data)
+            if not data or data=="" then return end
+            local list={key.."="..data}
+            for id,v in string.gmatch(GetCVar("benillaLayouts") or "","([%w%-]+)=([%d,/%-]+)") do
+                if #list<8 and id~=key then list[#list+1]=id.."="..v end
+            end
+            SetCVar("benillaLayouts",table.concat(list,";"))
+        end
+        local function load(key)
+            if InCombatLockdown() then return end
+            for id,v in string.gmatch(GetCVar("benillaLayouts") or "","([%w%-]+)=([%d,/%-]+)") do
+                if id==key then
+                    for i,x,y in v:gmatch("(%d+),(%d+),(%d+)") do
+                        local f=_G[windows[tonumber(i)] or ""]
+                        if f then
+                            local scale=UIParent:GetEffectiveScale()/f:GetEffectiveScale()
+                            f:ClearAllPoints()
+                            f:SetPoint("CENTER",UIParent,"BOTTOMLEFT",tonumber(x)*scale,tonumber(y)*scale)
+                        end
+                    end
+                    return true
+                end
+            end
+        end
+        save:SetScript("OnClick",function()
+            store(displayKey(),snapshot())
+            DEFAULT_CHAT_FRAME:AddMessage(tr("已保存当前界面布局。","Layout saved."))
+        end)
+        restore:SetScript("OnClick",function()
+            if not load(displayKey()) then DEFAULT_CHAT_FRAME:AddMessage(tr("当前屏幕没有已存布局，或正在战斗中。","No matching layout or in combat.")) end
+        end)
+        local driver=CreateFrame("Frame")
+        local hud=UIParent:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
+        hud:SetPoint("TOP",UIParent,"TOP",0,-6)
+        hud:Hide()
+        local current,last,elapsed=nil,nil,0
+        local function update()
+            if GetCVar("benillaHUD")=="1" then
+                local fps=math.max(GetFramerate(),1)
+                local _,_,ms=GetNetStats()
+                hud:SetText(string.format("%.0f FPS   %.1f ms   %d ms   %s",fps,1000/fps,ms or 0,BenillaMacPixels or "…"))
+                hud:Show()
+            else hud:Hide() end
+            if GetCVar("benillaRemember")=="1" and BenillaMacDisplay and not InCombatLockdown() then
+                if current~=BenillaMacDisplay then
+                    if current then store(current,last) end
+                    current=BenillaMacDisplay
+                    load(current)
+                end
+                last=snapshot()
+            else
+                if GetCVar("benillaRemember")~="1" then current,last=nil,nil end
+            end
+        end
+        local function tick(_,dt)
+            elapsed=elapsed+dt
+            if elapsed>=0.75 then elapsed=0; update() end
+        end
+        local function refresh()
+            fonts()
+            update()
+            local active=GetCVar("benillaHUD")=="1" or GetCVar("benillaRemember")=="1"
+            driver:SetScript("OnUpdate",active and tick or nil)
+        end
+        local notices={CHAT_MSG_WHISPER=1,PARTY_INVITE_REQUEST=2,LFG_PROPOSAL_SHOW=3,UPDATE_BATTLEFIELD_STATUS=3}
+        driver:SetScript("OnEvent",function(_,event)
+            if event=="PLAYER_ENTERING_WORLD" then refresh()
+            elseif event=="PLAYER_LOGOUT" then if current then store(current,last) end
+            elseif notices[event] and BenillaMacBackground and GetCVar("benillaNotify")=="1" then
+                if event=="UPDATE_BATTLEFIELD_STATUS" then
+                    for i=1,3 do if GetBattlefieldStatus(i)=="confirm" then BenillaMacNotice=3 end end
+                else BenillaMacNotice=notices[event] end
+            end
+        end)
+        driver:RegisterEvent("PLAYER_ENTERING_WORLD")
+        driver:RegisterEvent("PLAYER_LOGOUT")
+        for e in pairs(notices) do driver:RegisterEvent(e) end
+        local function write(k,v)
+            if tonumber(GetCVar(k))~=v then SetCVar(k,tostring(v)) end
+        end
+        p.okay=function()
+            defaults=nil
+            for _,r in ipairs(rows) do
+                local k=r.key
+                local v=values[k]
+                if k=="uiScale" then
+                    if v>0 then write(k,v/100) end
+                    write("useUiScale",v>0 and 1 or 0)
+                elseif k=="benillaBackgroundGain" then
+                    if v>0 then write(k,v/100) end
+                    write("Sound_EnableSoundWhenGameIsInBG",v>0 and 1 or 0)
+                else write(k,v) end
+            end
+            refresh()
+        end
+        fill(false)
+        -- Keep a single entry in the game menu, independent of Interface categories.
+        p.defaultsButton=button(24,428,126)
+        p.defaultsButton:SetText(DEFAULTS)
+        p.defaultsButton:SetScript("OnClick",p.default)
+        p.okayButton=button(176,428,103)
+        p.okayButton:SetText(OKAY)
+        p.okayButton:SetScript("OnClick",function() p.okay(); p:Hide() end)
+        p.cancelButton=button(286,428,103)
+        p.cancelButton:SetText(CANCEL)
+        p.cancelButton:SetScript("OnClick",function() p:Hide() end)
+        table.insert(UISpecialFrames,p:GetName())
+        p:SetScript("OnHide",function()
+            p.cancel()
+            ShowUIPanel(GameMenuFrame)
+        end)
+        GameMenuButtonMacOptions:SetText(p.name)
+        GameMenuButtonMacOptions:SetScript("OnClick",function()
+            PlaySound("igMainMenuOption")
+            HideUIPanel(GameMenuFrame)
+            p.refresh()
+            p:Show()
+        end)
     ]]></Script>
 </Ui>

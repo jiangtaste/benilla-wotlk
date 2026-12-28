@@ -1048,7 +1048,7 @@ pub(crate) fn install_tooltip_method(lua: &Lua, m: &Table) -> mlua::Result<()> {
             };
             let text = |key: &str, n: usize| {
                 crate::strings::global(lua, key)
-                    .map(|t| t.replacen("%d", &n.to_string(), 1))
+                    .map(|t| crate::strings::fill(&t, &[crate::strings::Arg::D(n as i64)]))
                     .unwrap_or_default()
             };
             const GOLD: [f32; 4] = super::tooltip::DEFAULT_TEXT_GOLD;
@@ -1093,7 +1093,7 @@ pub(crate) fn install_tooltip_method(lua: &Lua, m: &Table) -> mlua::Result<()> {
                     .and_then(|k| crate::strings::global(lua, k))
                     .unwrap_or_default();
                 let line = crate::strings::global(lua, "ITEM_MISSING")
-                    .map(|t| t.replacen("%s", &slot_name, 1))
+                    .map(|t| crate::strings::fill(&t, &[(&slot_name).into()]))
                     .unwrap_or_default();
                 super::tooltip::append_line(lua, &this, (line, RED), None, false)?;
             }

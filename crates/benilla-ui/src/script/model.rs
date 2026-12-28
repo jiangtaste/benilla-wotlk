@@ -233,6 +233,10 @@ pub(crate) struct Model {
 
     /// The focused edit box, taking all keys while visible; `None` admits `autoFocus`.
     pub(crate) focused_editbox: Option<FrameHandle>,
+    /// Native marked text belongs to the current focus only, never to the saved text.
+    pub(crate) ime_preedit: String,
+    /// The host input source's FrameXML token, independent of chat language.
+    pub(crate) input_language: &'static str,
     /// The OS window has the keyboard (`0x682df0`): without it a box's update hides the caret.
     pub(crate) window_focused: bool,
 
@@ -1388,6 +1392,8 @@ impl Model {
             frame_events: HandleMap::default(),
             all_event_frames: Vec::new(),
             focused_editbox: None,
+            ime_preedit: String::new(),
+            input_language: "ROMAN",
             window_focused: true,
             mouseover: None,
             hover_repick: false,

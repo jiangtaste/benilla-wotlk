@@ -287,20 +287,20 @@ fn quest_log_due(quest_log_flagged: bool, accepts: &mut u32) -> bool {
 }
 
 /// The turn-in's coin string, 12340's `0x7e7d80`: each paid denomination through its
-/// `GOLD_AMOUNT`, `SILVER_AMOUNT` or `COPPER_AMOUNT` format (`0xaf4914`), gold first, joined by
-/// `", "` (`0x9fc494`).
+/// `GOLD_AMOUNT`, `SILVER_AMOUNT` or `COPPER_AMOUNT` format (`0xaf4914`), gold first.
 pub(crate) fn coin_text(copper: u32, get: &dyn Fn(&str) -> String) -> String {
     let (g, s, c) = (copper / 10000, copper / 100 % 100, copper % 100);
-    [
+    let parts = [
         (g, "GOLD_AMOUNT"),
         (s, "SILVER_AMOUNT"),
         (c, "COPPER_AMOUNT"),
     ]
     .into_iter()
     .filter(|&(n, _)| n != 0)
-    .map(|(n, key)| get(key).replacen("%d", &n.to_string(), 1))
-    .collect::<Vec<_>>()
-    .join(", ")
+    .map(|(n, key)| benilla_ui::strings::fill(&get(key), &[n.into()]))
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>();
+    benilla_ui::strings::game::list(&|k| Some(get(k)), &parts)
 }
 
 #[cfg(test)]
@@ -820,6 +820,16 @@ mod tests {
 
     #[test]
     fn the_coin_string_joins_only_the_paid_denominations() {
+        assert_eq!(
+            coin_text(10_005, &|key| match key {
+                "PLAYER_LIST_DELIMITER" => "，",
+                "GOLD_AMOUNT" => "%1$d金",
+                "COPPER_AMOUNT" => "%1$d铜",
+                _ => "",
+            }
+            .into()),
+            "1金，5铜"
+        );
         assert_eq!(coin_text(5, &words), "5 Copper");
         assert_eq!(coin_text(250, &words), "2 Silver, 50 Copper");
         assert_eq!(coin_text(10_200, &words), "1 Gold, 2 Silver");

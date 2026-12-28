@@ -311,6 +311,8 @@ fn simulate_precip(
         ..
     } = precip;
 
+    heights.trim(cam_pos);
+
     // A wire type change (fine included) stops emission and cuts the pipeline.
     if weather.cut_seq != *last_cut {
         *last_cut = weather.cut_seq;
@@ -459,14 +461,28 @@ fn push_precip(
         light: None,
         clip: None,
     };
+    // Cull geometry only. Drops behind the player still drift, land and advance the RNG.
+    let rain_view = render::RainView::new(&proj.compute_frustum(cam_tf));
     let start = quads.begin();
-    push_streaks(&mut quads.verts, &precip.rain.drops, wind.tilt, cam_pos);
+    push_streaks(
+        &mut quads.verts,
+        &precip.rain.drops,
+        wind.tilt,
+        cam_pos,
+        &rain_view,
+    );
     quads.commit_tris(
         start,
         spec(&assets.streak, EffectBlend::Mod2x, EffectFog::Rain),
     );
     let start = quads.begin();
-    push_patters(&mut quads.verts, &precip.rain.patters, cam_right, cam_up);
+    push_patters(
+        &mut quads.verts,
+        &precip.rain.patters,
+        cam_right,
+        cam_up,
+        &rain_view,
+    );
     quads.commit_tris(
         start,
         spec(&assets.splash, EffectBlend::Mod2x, EffectFog::Rain),

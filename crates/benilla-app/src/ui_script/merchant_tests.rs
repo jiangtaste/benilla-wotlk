@@ -592,7 +592,10 @@ fn shipped_merchant_hover_scopes_highlight_and_anchors_item_tooltip() {
         }),
         "no highlight before hover"
     );
-    assert!(!has_text(&quads, "Main Hand"), "no tooltip before hover");
+    // Use the locale loaded with the merchant, including its punctuation and units.
+    let main_hand = s.eval::<String>("return INVTYPE_WEAPONMAINHAND").unwrap();
+    let off_hand = s.eval::<String>("return INVTYPE_SHIELD").unwrap();
+    assert!(!has_text(&quads, &main_hand), "no tooltip before hover");
     let sword_icon = rect_of_tex(&quads, "INV_Sword_04");
 
     // Hover the icon: a row is an inert container plus an icon-sized `$parentItemButton` that
@@ -619,7 +622,10 @@ fn shipped_merchant_hover_scopes_highlight_and_anchors_item_tooltip() {
     );
 
     assert!(
-        has_text(&quads, "Retrieving item information"),
+        has_text(
+            &quads,
+            &s.eval::<String>("return RETRIEVING_ITEM_INFO").unwrap()
+        ),
         "the template is in flight"
     );
     // The templates land, and the hover re-enters.
@@ -659,10 +665,12 @@ fn shipped_merchant_hover_scopes_highlight_and_anchors_item_tooltip() {
     let quads = s.extract();
     for line in [
         "Vendor Blade",
-        "Main Hand",
-        "5 - 9 Damage",
-        "Speed 2.60",
-        "(2.7 damage per second)",
+        &main_hand,
+        &s.eval::<String>("return format(DAMAGE_TEMPLATE, 5, 9)")
+            .unwrap(),
+        &s.eval::<String>("return SPEED .. ' 2.60'").unwrap(),
+        &s.eval::<String>("return format(DPS_TEMPLATE, 2.7)")
+            .unwrap(),
     ] {
         assert!(has_text(&quads, line), "tooltip line {line:?} missing");
     }
@@ -714,18 +722,25 @@ fn shipped_merchant_hover_scopes_highlight_and_anchors_item_tooltip() {
     );
     s.resolve();
     let quads = s.extract();
-    for line in ["Chipped Buckler", "Off Hand", "85 Armor", "1 Block"] {
+    for line in [
+        "Chipped Buckler",
+        &off_hand,
+        &s.eval::<String>("return format(ARMOR_TEMPLATE, 85)")
+            .unwrap(),
+        &s.eval::<String>("return format(SHIELD_BLOCK_TEMPLATE, 1)")
+            .unwrap(),
+    ] {
         assert!(
             has_text(&quads, line),
             "shield tooltip line {line:?} missing"
         );
     }
-    assert!(!has_text(&quads, "Main Hand"), "row 1's tooltip cleared");
+    assert!(!has_text(&quads, &main_hand), "row 1's tooltip cleared");
 
     s.mouse_move(600.0, 400.0);
     s.resolve();
     let quads = s.extract();
-    assert!(!has_text(&quads, "Off Hand"), "tooltip hidden on leave");
+    assert!(!has_text(&quads, &off_hand), "tooltip hidden on leave");
     assert!(
         !quads.iter().any(|q| {
             matches!(&q.content, QuadContent::Texture { path: Some(p), .. }
@@ -809,7 +824,7 @@ fn merchant_tabs_drive_buyback_page_and_repair_pair() {
     s.run("MerchantFrameTab2:Click()").unwrap();
     assert!(s.errors().is_empty(), "tab errors: {:?}", s.errors());
     assert!(s
-        .eval::<bool>("return MerchantNameText:GetText() == 'Merchant Buyback'")
+        .eval::<bool>("return MERCHANT_BUYBACK and MerchantNameText:GetText() == MERCHANT_BUYBACK")
         .unwrap());
     assert!(s
         .eval::<bool>(

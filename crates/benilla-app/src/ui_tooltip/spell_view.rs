@@ -2,7 +2,7 @@
 //! catalogs live and built at the hover from the state as it is then, as the reference builds it
 //! whole at the call and keeps nothing.
 
-use benilla_ui::strings::Arg;
+use benilla_ui::strings::{game, Arg};
 
 use super::keyed;
 use crate::items::Items;
@@ -90,10 +90,7 @@ pub(crate) struct ViewCtx<'a, 'w, 's> {
     pub(crate) operands: &'a crate::spell::text_caster::Operands,
 }
 
-/// Build one spell's tooltip view, every cell resolved here where the catalogs live, and what it
-/// The range, cast, cooldown, form and item cells fill their `GlobalStrings.lua`
-/// keys; the cost, reagents and chance cells are composed in English, where the reference fills
-/// `MANA_COST` and its kin, `SPELL_REAGENTS` and `CHANCE_TO_*`.
+/// Resolve numbers and requirements here, and format them with the live VM's language pack.
 pub(crate) fn build_view(
     spell_id: u32,
     spells: &Spells,
@@ -169,9 +166,7 @@ pub(crate) fn build_view(
         unmodified_points: true,
         ..ctx
     };
-    // The cost cell: the resolved `power_cost`, named by power type and Health for a type outside
-    // 0..=4, never a percentage. Rage shows wire ÷ 10, a per-second column adds `_PER_TIME`, and no
-    // cost at all leaves the cell empty. A pet with no unit costs -1, which shows as none.
+    // Calculate in wire units, then convert once for the display template.
     let resolved_cost = match caster {
         ViewCaster::Player => vctx
             .store
@@ -185,47 +180,14 @@ pub(crate) fn build_view(
         .power_displays
         .get(d.power_display_id)
         .map(|row| (vctx.get)(&row.tag).unwrap_or_else(|| row.tag.clone()));
-    let cost = {
-        // The shared per-type divisor, never a local `power_type == 1` test.
-        let div = benilla_protocol::messages::power_display_scale(d.power_type);
-        let unit = match d.power_type {
-            0 => "Mana",
-            1 => "Rage",
-            2 => "Focus",
-            3 => "Energy",
-            4 => "Happiness",
-            _ => "Health",
-        };
-        if resolved_cost == 0 && d.mana_per_second == 0 {
-            None
-        } else if let Some(noun) = &display_noun {
-            if d.mana_per_second > 0 {
-                keyed(
-                    vctx.get,
-                    "POWER_DISPLAY_COST_PER_TIME",
-                    &[
-                        Arg::D(i64::from(resolved_cost / div)),
-                        Arg::S(noun),
-                        Arg::D(i64::from(d.mana_per_second / div)),
-                    ],
-                )
-            } else {
-                keyed(
-                    vctx.get,
-                    "POWER_DISPLAY_COST",
-                    &[Arg::D(i64::from(resolved_cost / div)), Arg::S(noun)],
-                )
-            }
-        } else if d.mana_per_second > 0 {
-            Some(format!(
-                "{} {unit}, plus {} per sec",
-                resolved_cost / div,
-                d.mana_per_second / div
-            ))
-        } else {
-            Some(format!("{} {unit}", resolved_cost / div))
-        }
-    };
+    let div = benilla_protocol::messages::power_display_scale(d.power_type);
+    let cost = game::spell_cost(
+        vctx.get,
+        d.power_type,
+        resolved_cost / div,
+        (d.mana_per_second > 0).then_some(d.mana_per_second / div),
+        display_noun.as_deref(),
+    );
     // The range cell: two attribute gates, the range getter, then `max <= 0`. There is no melee
     // wording: the melee row (flags bit 0, row 2 only) resolves to
     // `max(reach + casterReach + 1.3333334, 5.0)` and prints like any other, usually "5 yd range".
@@ -241,18 +203,7 @@ pub(crate) fn build_view(
             let (min, max) = vctx
                 .spell_mods
                 .min_max_range(d, row, vctx.range_caster, targets)?;
-            if max <= 0.0 {
-                return None;
-            }
-            // `SPELL_RANGE`'s hole is a string: the number is composed first, `"%d"` or `"%d-%d"`
-            // (Charge's 8-25), each a `fistp` conversion that rounds to nearest.
-            let yd = |v: f32| f64::from(v).round_ties_even() as i64;
-            let yards = if min > 0.0 {
-                format!("{}-{}", yd(min), yd(max))
-            } else {
-                format!("{}", yd(max))
-            };
-            keyed(vctx.get, "SPELL_RANGE", &[Arg::S(&yards)])
+            game::spell_range(vctx.get, min, max)
         })
         .flatten();
     // The cast line: its gate also omits it for a TRADE_SKILL or ATTACK `Effect[0]`; then the
@@ -328,7 +279,7 @@ pub(crate) fn build_view(
                     keyed(
                         vctx.get,
                         "SPELL_REQUIRED_FORM",
-                        &[Arg::S(&names.join(", "))],
+                        &[Arg::S(&game::list(vctx.get, &names))],
                     )
                 })
                 .flatten()
@@ -346,7 +297,7 @@ pub(crate) fn build_view(
         })
         .flatten()
         .and_then(|name| keyed(vctx.get, "SPELL_EQUIPPED_ITEM", &[Arg::S(&name)]));
-    let chance = chance_line(d, vctx.store);
+    let chance = chance_line(d, vctx.store, vctx.get);
     // The unit selector passes the item test outright.
     let item_met = matches!(caster, ViewCaster::Pet(_))
         || vctx.store.is_none_or(|s| {
@@ -380,7 +331,7 @@ pub(crate) fn build_view(
                 text
             });
         }
-        (!parts.is_empty()).then(|| format!("Reagents: {}", parts.join(", ")))
+        game::reagents(vctx.get, &parts)
     };
     // `AttributesEx & 2`'s line (`0x625122`): the display's name, else the power's own key.
     let use_all_power = (d.attributes_ex & 2 != 0)
@@ -403,7 +354,7 @@ pub(crate) fn build_view(
         name: d.name.clone(),
         rank: d.rank.clone(),
         // The aura variant's right column, gated on `SpellDispelType.dbc` `[+0x28]`.
-        dispel_type: spells.catalog.dispel_name(d).map(str::to_string),
+        dispel_type: spells.catalog.dispel_label(d).map(str::to_string),
         cost,
         range,
         cast_time,
@@ -440,7 +391,11 @@ const EFFECT_ATTACK: u32 = 78;
 
 /// The chance-to-X line: ATTACK skips the passive gate that dodge, parry and block need. The wire's
 /// values are already percents.
-fn chance_line(d: &benilla_formats::SpellDisplay, store: Option<&ObjectStore>) -> Option<String> {
+fn chance_line(
+    d: &benilla_formats::SpellDisplay,
+    store: Option<&ObjectStore>,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
     let fields = &store?.0;
     let (percent, label) = match d.effects[0] {
         EFFECT_ATTACK => (fields.player_crit_percentage(), "crit"),
@@ -449,7 +404,5 @@ fn chance_line(d: &benilla_formats::SpellDisplay, store: Option<&ObjectStore>) -
         EFFECT_BLOCK if d.passive => (fields.player_block_percentage(), "block"),
         _ => return None,
     };
-    // The enUS text of the reference's `CHANCE_TO_*` keys (`%.2f%% chance to crit`); the wire's
-    // values are already percents.
-    Some(format!("{:.2}% chance to {label}", percent?))
+    game::chance(get, label, percent?)
 }

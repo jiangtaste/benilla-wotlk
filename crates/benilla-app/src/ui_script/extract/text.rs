@@ -352,11 +352,47 @@ pub(super) fn emit(
     // engine's x, pushed after the glyphs to draw on top. The reference's is 4 UI units wide and
     // takes the edit box's text colour on a font change.
     if let (Some(ui), Some((x0, top, cell_h, pitch))) = (ebox, ebox_geom) {
-        if host.caret_pinned || ui.caret_on {
-            #[allow(clippy::cast_precision_loss)]
-            let top = top + ui.caret_row as f32 * pitch;
-            // `caret_x` is in engine UI units.
-            let cx = x0 + ui.caret_x * host.scale;
+        #[allow(clippy::cast_precision_loss)]
+        let top = top + ui.caret_row as f32 * pitch;
+        let cx = x0 + ui.caret_x * host.scale;
+        if !ui.preedit.is_empty() {
+            // Marked text is a visual overlay only: no partial pinyin in GetText, history
+            // or chat. Escape the font-string markup and let the OS draw the candidates.
+            let marked = ui.preedit.replace('|', "||");
+            let w = crate::ui_text::measure_text(&mut atlas.lock(), &marked, None, spec).0;
+            let x = cx.min(host.rect.max.x - w - 3.0).max(host.rect.min.x);
+            let rect = Rect::new(x, top, x + w + 3.0, top + cell_h);
+            let band = |rect, color| UiQuad {
+                rect,
+                layer: crate::screen_layer::ScreenLayer::Ui,
+                z_key: host.z,
+                color,
+                clip: text_clip,
+                ..default()
+            };
+            out.push(band(rect, [0.04, 0.06, 0.09, host.alpha]));
+            let mut preview = layout_text_quads(
+                &mut atlas.lock(),
+                &marked,
+                rect,
+                [1.0, 0.88, 0.53, host.alpha],
+                crate::ui_text::Justify {
+                    h: JustifyH::Left,
+                    v: JustifyV::Top,
+                },
+                host.z,
+                spec,
+                seat,
+            );
+            for q in &mut preview {
+                q.clip = text_clip;
+            }
+            out.extend(preview);
+            out.push(band(
+                Rect::new(x, top + cell_h - 1.0, x + w, top + cell_h),
+                [1.0, 0.82, 0.32, host.alpha],
+            ));
+        } else if host.caret_pinned || ui.caret_on {
             out.push(UiQuad {
                 rect: Rect::new(cx, top, cx + 1.0, top + cell_h),
                 layer: crate::screen_layer::ScreenLayer::Ui,

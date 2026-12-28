@@ -24,7 +24,7 @@ pub(in crate::script) fn update(lua: &Lua, h: FrameHandle, dt: f32) {
 /// Deviation: the flush's promotion of bit 2 to bit 0 when the caret has left the display window,
 /// with its IME legs, and the IME writer's `or 6` are not modelled: the promotion only relayouts,
 /// which re-windows a single-line box whose window benilla keeps host-side, and fires nothing,
-/// since bit 0 is sampled before it; benilla has no IME composition.
+/// since bit 0 is sampled before it. Native marked text draws separately until commit.
 pub(super) fn flush(lua: &Lua, h: FrameHandle) {
     let Some((mut dirty, owed, caret_owed)) =
         read_eb(lua, h, |eb| (eb.dirty, eb.relayout_owed, eb.caret_owed))

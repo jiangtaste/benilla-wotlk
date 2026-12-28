@@ -5,7 +5,9 @@
 //! `gxWindow "0"` mode-sets the display to `gxResolution` at `gxRefresh`, as the reference's device
 //! does (`0x68e250`). Deviation: where the platform has no client mode-set (Wayland, where winit
 //! ignores `Fullscreen::Exclusive`, and macOS) the window is borderless over the monitor at its own
-//! mode, and the refresh dropdown shows the stock panel's disabled state.
+//! mode, and the refresh dropdown shows the stock panel's disabled state. In borderless mode
+//! [`crate::world_backdrop`] applies the chosen resolution to the 3D world, preserving native UI
+//! and the operating system's cursor coordinates.
 //!
 //! The `gx*` rows are latched until `RestartGx()`, as in the reference; a restart re-asserts them
 //! against the window rather than re-creating the device, since wgpu reconfigures the surface live.

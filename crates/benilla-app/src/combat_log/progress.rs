@@ -18,13 +18,14 @@ pub(super) fn xp_gain(
     x: XpGain,
     me: Option<Entity>,
     line: XpLine,
+    labels: &crate::combat_text::CombatTextLabels,
     text: &mut MessageWriter<CombatTextSpawn>,
     chat_log: &mut crate::ui_script::live::UiEvents,
 ) {
     if let (Some(me), false) = (me, matches!(line, XpLine::Loss { .. })) {
         text.write(CombatTextSpawn {
             anchor: me,
-            text: format!("XP: {}", x.total),
+            text: labels.xp(x.total),
             category: 4,
             color: None, // row 4's own purple: XP skips the damage colour law
         });

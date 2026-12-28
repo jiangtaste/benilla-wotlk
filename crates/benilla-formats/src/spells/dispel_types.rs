@@ -18,6 +18,7 @@ use crate::dbc::{parse, str_at, u32_at};
 #[derive(Default)]
 pub struct SpellDispelTypes {
     names: HashMap<u32, String>,
+    labels: HashMap<u32, String>,
     masks: HashMap<u32, u32>,
 }
 
@@ -35,6 +36,14 @@ impl SpellDispelTypes {
     /// The class name; `None` for no dispel class (0) or one the gate withholds.
     pub fn name(&self, dispel: u32) -> Option<&str> {
         self.names.get(&dispel).map(String::as_str)
+    }
+
+    /// Display label only. UnitAura must keep returning the internal name.
+    pub fn label(&self, dispel: u32) -> Option<&str> {
+        self.labels
+            .get(&dispel)
+            .map(String::as_str)
+            .or_else(|| self.name(dispel))
     }
 
     pub fn len(&self) -> usize {
@@ -66,6 +75,7 @@ pub fn load_spell_dispel_types(chain: &mut Chain) -> Result<SpellDispelTypes> {
         .context("reading SpellDispelType.dbc")?;
     let set = parse(&bytes, schema(), "SpellDispelType.dbc")?;
     let mut names = HashMap::new();
+    let mut labels = HashMap::new();
     let mut masks = HashMap::new();
     for r in set.records() {
         let Some(id) = u32_at(r, 0) else { continue };
@@ -75,10 +85,17 @@ pub fn load_spell_dispel_types(chain: &mut Chain) -> Result<SpellDispelTypes> {
             continue;
         }
         if let Some(name) = str_at(&set, r, 20).filter(|n| !n.is_empty()) {
+            if let Some(label) = str_at(&set, r, 1).filter(|s| !s.is_empty()) {
+                labels.insert(id, label);
+            }
             names.insert(id, name);
         }
     }
-    Ok(SpellDispelTypes { names, masks })
+    Ok(SpellDispelTypes {
+        names,
+        labels,
+        masks,
+    })
 }
 
 #[cfg(test)]

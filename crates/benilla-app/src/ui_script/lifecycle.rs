@@ -893,6 +893,7 @@ fn finish_ingame_ui_load(world: &mut World, load: EntryUiLoad) {
     // entry, and never again: the reference has one writer, and a `/reloadui` does not re-run it,
     // where this edge re-reads it on every reload.
     world.insert_resource(crate::combat_text::read_damage_text_font(&script));
+    world.insert_resource(crate::combat_text::CombatTextLabels::read(&script));
     // The load is over: disarm its instruction bound, so no handler is killed for being slow.
     script.clear_instruction_budget();
     // A model file the load named while it was loading may have landed between two slices, when

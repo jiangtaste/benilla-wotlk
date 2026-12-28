@@ -37,11 +37,7 @@ impl Plugin for UiTooltipPlugin {
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct MouseoverTrackSet;
 
-/// Fill a key's template from the VM's `GlobalStrings.lua`; no string shows nothing.
-fn keyed(get: &dyn Fn(&str) -> Option<String>, key: &str, args: &[Arg<'_>]) -> Option<String> {
-    let text = benilla_ui::strings::fill(&get(key)?, args);
-    (!text.is_empty()).then_some(text)
-}
+use benilla_ui::strings::game::keyed;
 
 /// What the world tooltip was last built for; the reference rebuilds once per hover-target change.
 #[derive(Default, PartialEq, Clone, Copy)]

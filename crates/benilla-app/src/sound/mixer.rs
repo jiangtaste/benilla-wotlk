@@ -248,17 +248,9 @@ impl Mixer {
         self.master.set_volume(amp_to_db(amp), glide());
     }
 
-    /// Open or shut the output gate, the reference's `FSOUND_SetMute(FSOUND_ALL, …)` on window
-    /// activation; its mute is instant, the glide only de-clicks.
-    pub(super) fn set_output_gate(&mut self, open: bool) {
-        self.output.set_volume(
-            if open {
-                Decibels::IDENTITY
-            } else {
-                Decibels::SILENCE
-            },
-            glide(),
-        );
+    /// Apply background attenuation downstream of the saved master volume.
+    pub(super) fn set_output_gate(&mut self, gain: f32) {
+        self.output.set_volume(amp_to_db(gain), glide());
     }
 
     /// Arm or bypass the output limiter (`SoundOutputLimiter`); its delay line runs either way,

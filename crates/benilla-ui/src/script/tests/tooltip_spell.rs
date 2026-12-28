@@ -1285,3 +1285,57 @@ fn find_minerals() -> TrackingSpell {
         active_icon: None,
     }
 }
+
+#[test]
+fn localized_cost_and_range_reach_both_cells_of_a_spellbook_hover() {
+    use crate::strings::{game, global};
+    let mut s = script();
+    s.set_screen_size(800.0, 600.0);
+    s.run(
+        r#"MANA_COST = "%d法力值" SPELL_RANGE = "%s码射程" SPELL_CAST_TIME_SEC = "%.3g秒施法时间""#,
+    )
+    .unwrap();
+    let get = |k: &str| global(s.lua(), k);
+    let view = SpellTooltipView {
+        name: "火球术".into(),
+        cost: game::spell_cost(&get, 0, 30, None, None),
+        range: game::spell_range(&get, 0.0, 35.0),
+        cast_time: game::keyed(&get, "SPELL_CAST_TIME_SEC", &[1.5.into()]),
+        ..Default::default()
+    };
+    s.set_spell_tooltip(133, view);
+    s.set_spellbook(SpellBookState {
+        slots: vec![SpellSlotView {
+            spell_id: 133,
+            name: "火球术".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    s.run(
+        r#"
+        local b=CreateFrame("Button","SpellAnchor")
+        b:SetPoint("CENTER",0,0)
+        b:SetWidth(20)
+        b:SetHeight(20)
+        local tip=CreateFrame("GameTooltip","LocaleTip")
+        tip:SetOwner(b,"ANCHOR_RIGHT")
+        tip:SetSpell(1,"spell")
+        assert(LocaleTipTextLeft2:GetText()=="30法力值")
+        assert(LocaleTipTextRight2:GetText()=="35码射程")
+        assert(LocaleTipTextLeft3:GetText()=="1.5秒施法时间")
+    "#,
+    )
+    .unwrap();
+    s.resolve();
+    let quads = s.extract();
+    for wanted in ["30法力值", "35码射程", "1.5秒施法时间"] {
+        assert!(
+            quads
+                .iter()
+                .any(|q| matches!(&q.content,QuadContent::Text{text:Some(t),..} if t==wanted)),
+            "{wanted}"
+        );
+    }
+    assert!(s.take_errors().is_empty());
+}

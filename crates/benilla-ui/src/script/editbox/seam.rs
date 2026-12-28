@@ -7,6 +7,95 @@ use crate::script::{types, Model, UiScript};
 use crate::widget::{EditBoxState, FrameHandle, KindState, RegionHandle};
 
 impl UiScript {
+    /// Update the getter before notifying the focused box. ChatFrame queries it
+    /// again in the callback, including when switching without typing anything.
+    pub fn set_input_language(&mut self, language: &'static str) {
+        if self.model_ref().input_language == language {
+            return;
+        }
+        let Some(h) = self.ime_target() else { return };
+        let id = {
+            let mut model = self.model_mut();
+            model.input_language = language;
+            model.frame_id(h)
+        };
+        let lua = self.lua();
+        let result = lua.create_string(language).and_then(|value| {
+            crate::script::event::fire_widget_handler(
+                lua,
+                id,
+                "OnInputLanguageChanged",
+                vec![mlua::Value::String(value)],
+            )
+        });
+        if let Err(err) = result {
+            self.model_mut().record_lua_error(&err);
+        }
+    }
+
+    /// The visible, editable text target. Never send password or numeric fields to the IME.
+    pub fn ime_target(&self) -> Option<FrameHandle> {
+        let model = self.model_ref();
+        let h = model.focused_editbox?;
+        let f = model.arena.frame(h)?;
+        let KindState::EditBox(eb) = &f.kind_state else {
+            return None;
+        };
+        (model.window_focused && f.effective_visible && !eb.password && !eb.numeric).then_some(h)
+    }
+
+    /// Candidate panel origin in bottom-up root coordinates, using the same scrolled
+    /// advances as the caret. An empty box may not have a measured region yet.
+    pub fn ime_anchor(&self) -> Option<(f32, f32)> {
+        let h = self.ime_target()?;
+        let m = self.model_ref();
+        let KindState::EditBox(eb) = &m.arena.frame(h)?.kind_state else {
+            return None;
+        };
+        let r = eb
+            .text_region
+            .and_then(|rh| m.region_resolved.get(&rh))
+            .or_else(|| m.resolved.get(&h))?;
+        let (x, y) = if eb.multi_line && !eb.advances.is_empty() && !eb.rows.is_empty() {
+            let (row, x) = eb.caret_row_x(eb.cursor.min(eb.advances.len() - 1));
+            #[allow(clippy::cast_precision_loss)]
+            let y = r.top - (row as f32 + 1.0) * eb.cell_h.max(12.0);
+            (x, y)
+        } else {
+            let advance = |i: usize| eb.advances.get(i).copied().unwrap_or_default();
+            (advance(eb.cursor) - advance(eb.scroll_start), r.bottom)
+        };
+        Some(((r.left + x).min(r.right).max(r.left), y))
+    }
+
+    /// Marked text is transient. Only a commit runs the normal per-character handlers.
+    pub fn ime_preedit(&mut self, text: &str) {
+        let text = if self.ime_target().is_some() {
+            text
+        } else {
+            ""
+        };
+        if self.model_ref().ime_preedit != text {
+            self.model_mut().ime_preedit = text.to_owned();
+        }
+    }
+
+    /// Whether a candidate selection is in progress.
+    pub fn ime_composing(&self) -> bool {
+        !self.model_ref().ime_preedit.is_empty() && self.ime_target().is_some()
+    }
+
+    /// Commit to the original focus only. An OnChar script may move it mid-commit.
+    pub fn ime_commit(&mut self, target: FrameHandle, value: &str) {
+        self.ime_preedit("");
+        for ch in value.chars().filter(|c| !c.is_control()) {
+            if self.ime_target() != Some(target) {
+                break;
+            }
+            self.char_input(ch.encode_utf8(&mut [0; 4]));
+        }
+    }
+
     /// The focused EditBox's request to measure its display string's per-byte cumulative widths,
     /// when its text, font, scale or wrap width changed; an empty display needs no trip. Answer it
     /// with [`Self::set_editbox_advances`] before [`Self::focused_editbox_text_ui`].
@@ -59,6 +148,7 @@ impl UiScript {
             .or_else(|| model.resolved.get(&h))
             .map(|r| r.right - r.left)
             .unwrap_or(0.0);
+        let preedit = model.ime_preedit.clone();
         let Some(KindState::EditBox(eb)) = model.arena.frame_mut(h).map(|f| &mut f.kind_state)
         else {
             return None;
@@ -112,6 +202,11 @@ impl UiScript {
         Some(types::EditBoxTextUi {
             target: crate::order::ZTarget::Region(rh),
             display_from: from,
+            preedit: if eb.password || eb.numeric {
+                String::new()
+            } else {
+                preedit
+            },
             multi_line: eb.multi_line,
             caret_x,
             caret_row,

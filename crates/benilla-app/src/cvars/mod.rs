@@ -2384,7 +2384,7 @@ mod tests {
     /// `screenshotFormat` is `jpeg`; `gxResolution` and `realmList` pass their observers' parsers
     /// ([`crate::video::parse_resolution`], [`crate::realmlist::normalize`]).
     #[test]
-    fn the_string_valued_cvars_are_the_realm_and_the_windowed_size() {
+    fn the_string_valued_cvars_include_local_display_layouts() {
         let mut strings: Vec<&str> = REGISTERED
             .iter()
             .filter(|r| r.default.parse::<f32>().is_err())
@@ -2394,6 +2394,7 @@ mod tests {
         assert_eq!(
             strings,
             vec![
+                "benillaLayouts",
                 "gxApi",
                 "gxResolution",
                 "realmList",
@@ -2408,6 +2409,7 @@ mod tests {
                 .map(|r| r.default)
                 .expect("registered")
         };
+        assert_eq!(default_of("benillaLayouts"), "");
         assert_eq!(default_of("realmName"), "");
         assert_eq!(default_of("gxApi"), "");
         assert_eq!(
@@ -2824,6 +2826,8 @@ mod tests {
                 }
             }
         }
+        // The shipped layer is compiled into the client alongside the Rust readers.
+        code.push_str(include_str!("../../assets/ui/FrameXMLFixes.xml"));
         let mut orphans = Vec::new();
         for row in REGISTERED {
             if LUA_ONLY

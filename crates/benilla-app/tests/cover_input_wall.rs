@@ -26,6 +26,7 @@ const VERDICTS: &[(&str, Verdict)] = &[
     // ── The channels the cover takes ────────────────────────────────────────────────────────
     ("ButtonInput", Swallowed),
     ("KeyboardInput", Swallowed),
+    ("Ime", Swallowed),
     ("MouseButtonInput", Swallowed),
     ("MouseMotion", Swallowed),
     ("MouseWheel", Swallowed),
@@ -70,9 +71,8 @@ const VERDICTS: &[(&str, Verdict)] = &[
     (
         "WindowEvent",
         Open(
-            "read only for the arrival order of the keys, button edges, wheel messages and relative \
-             moves (`bindings.rs`), which come from their own channels the cover swallows: an \
-             order entry with no message left behind it takes nothing",
+            "orders keys, IME, buttons, wheel and relative moves against their drained channels \
+             in `bindings.rs`. Pointer, departure and focus posts also carry window state",
         ),
     ),
     (

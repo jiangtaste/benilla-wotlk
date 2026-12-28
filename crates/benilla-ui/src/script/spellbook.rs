@@ -664,8 +664,15 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
                 Some(t) => Value::String(lua.create_string(t)?),
                 None => Value::Nil,
             };
+            // The synthetic general tab has no localized SkillLine row.
+            let general = (tab.name == "General")
+                .then(|| {
+                    crate::strings::global(lua, "GENERAL_SPELLS")
+                        .or_else(|| crate::strings::global(lua, "GENERAL"))
+                })
+                .flatten();
             Ok(MultiValue::from_vec(vec![
-                Value::String(lua.create_string(&tab.name)?),
+                Value::String(lua.create_string(general.as_deref().unwrap_or(&tab.name))?),
                 texture,
                 Value::Integer(i64::from(tab.offset)),
                 Value::Integer(i64::from(tab.num_spells)),

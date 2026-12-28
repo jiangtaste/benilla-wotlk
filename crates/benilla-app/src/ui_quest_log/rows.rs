@@ -375,7 +375,7 @@ impl QuestRowLive<'_, '_> {
                 .map(str::to_string),
             complete,
             no_objectives: no_objectives(t, &log_slot, expired),
-            abandon_items: abandon_items(t, &logged, &carried, &item_info),
+            abandon_items: abandon_items(t, &logged, &carried, &item_info, get),
             // `QUEST_FLAGS_SHARABLE` is the client's test alone; the server checks it at the accept.
             pushable: t.flags & quest_flags::SHARABLE != 0,
             suggested_group: t.suggested_players,

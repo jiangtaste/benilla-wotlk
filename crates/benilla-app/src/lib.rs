@@ -325,6 +325,18 @@ fn launch(build: BuildId, extend: Option<Extension<'_>>) -> AppExit {
         let root = std::env::current_exe()
             .ok()
             .and_then(|e| e.parent().map(std::path::Path::to_path_buf));
+        // A macOS .app sits beside Data, with its binary inside Contents/MacOS.
+        #[cfg(target_os = "macos")]
+        let root = root.map(|dir| {
+            if !dir.ends_with("Contents/MacOS") {
+                return dir;
+            }
+            dir.ancestors()
+                .nth(2)
+                .filter(|bundle| bundle.extension().is_some_and(|ext| ext == "app"))
+                .and_then(std::path::Path::parent)
+                .map_or_else(|| dir.clone(), std::path::Path::to_path_buf)
+        });
         let Some(root) = root.filter(|r| r.join("Data").is_dir()) else {
             eprintln!(
                 "benilla: this is the standalone build, which replaces Wow.exe: put it in the WoW \

@@ -466,6 +466,11 @@ impl SpellCatalog {
         self.dispel_types.name(display.dispel)
     }
 
+    /// Localized aura tooltip text, independent of the add-on API token.
+    pub fn dispel_label(&self, display: &SpellDisplay) -> Option<&str> {
+        self.dispel_types.label(display.dispel)
+    }
+
     /// `SpellDispelType.dbc`'s mask for a dispel class, else its bit.
     pub fn dispel_mask(&self, dispel: u32) -> u32 {
         self.dispel_types.mask(dispel)

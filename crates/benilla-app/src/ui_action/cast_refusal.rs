@@ -410,6 +410,11 @@ impl CastFailShow<'_, '_> {
                 });
             }
         }
+        let unknown = || {
+            get("UNKNOWN")
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "UNKNOWN".to_string())
+        };
         // 131 and 100 (`0x808695`), the player's arms only: the item the wire's word names; a local refusal names the first missing tool or short reagent, as the pre-send check finds it.
         if !pet && (reason == 0x78 || reason == 0x5c) {
             let d = d?;
@@ -427,7 +432,7 @@ impl CastFailShow<'_, '_> {
             let name = match cached {
                 Some(name) => name,
                 // Answered unknown: the reference's callback literal.
-                None if items.template_answered_unknown(failing) => "UNKNOWN".to_string(),
+                None if items.template_answered_unknown(failing) => unknown(),
                 None => {
                     // Pending: the silent exit (`0x8086db`); the answer's callback redisplays it, unlogged.
                     *wait = Some(failing);
@@ -451,7 +456,7 @@ impl CastFailShow<'_, '_> {
             let second = fail.arg2.map_or(-1, |n| n as i32);
             let (count, name) = if reason == 0x90 {
                 let name = fail.arg.and_then(|id| name_tables.skill_name(id));
-                (second, name.unwrap_or("UNKNOWN").to_string())
+                (second, name.map(str::to_string).unwrap_or_else(unknown))
             } else {
                 let cached = fail
                     .arg
@@ -462,15 +467,17 @@ impl CastFailShow<'_, '_> {
                         *wait = Some(id);
                         return None;
                     }
-                    (None, _) => (0, "UNKNOWN".to_string()),
+                    (None, _) => (0, unknown()),
                 }
             };
             return get(key).filter(|s| !s.is_empty()).map(|t| {
-                cast_fail::CastFailLine::passthrough(t.replacen("%s", &name, 1).replacen(
-                    "%d",
-                    &count.to_string(),
-                    1,
-                ))
+                use benilla_ui::strings::{fill, Arg};
+                let args = if reason == 0x90 {
+                    [Arg::S(&name), count.into()]
+                } else {
+                    [count.into(), Arg::S(&name)]
+                };
+                cast_fail::CastFailLine::passthrough(fill(&t, &args))
             });
         }
         cast_fail::cast_fail_text(

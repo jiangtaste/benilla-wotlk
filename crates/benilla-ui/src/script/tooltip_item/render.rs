@@ -462,8 +462,8 @@ fn render_lines(
         |l: (String, [f32; 4]), r: (String, [f32; 4])| append_line(lua, this, l, Some(r), false);
     let get = |key: &str| crate::strings::global(lua, key);
     let keyed = |key: &str, args: &[Arg<'_>], color: [f32; 4], wrap: bool| -> mlua::Result<()> {
-        match get(key) {
-            Some(t) => append_line(lua, this, (fill(&t, args), color), None, wrap),
+        match crate::strings::game::keyed(&get, key, args) {
+            Some(text) => append_line(lua, this, (text, color), None, wrap),
             None => Ok(()),
         }
     };
@@ -904,7 +904,7 @@ fn render_lines(
             let ok = class_id > 0 && v.allowable_class & (1 << (class_id - 1)) != 0;
             keyed(
                 "ITEM_CLASSES_ALLOWED",
-                &[Arg::S(&list.join(", "))],
+                &[Arg::S(&crate::strings::game::list(&get, &list))],
                 req_color(ok),
                 false,
             )?;
@@ -924,7 +924,7 @@ fn render_lines(
             let ok = race_id > 0 && v.allowable_race & (1 << (race_id - 1)) != 0;
             keyed(
                 "ITEM_RACES_ALLOWED",
-                &[Arg::S(&list.join(", "))],
+                &[Arg::S(&crate::strings::game::list(&get, &list))],
                 req_color(ok),
                 false,
             )?;
@@ -1319,10 +1319,15 @@ fn window_text(left: i64, get: &dyn Fn(&str) -> Option<String>) -> Option<String
     if !(3660..7200).contains(&left) {
         return duration_text(left.saturating_mul(1000), "INT_SPELL_DURATION", false, get);
     }
-    let hours = plural_template("INT_SPELL_DURATION_HOURS", 1, get)?.replacen("%d", "1", 1);
+    let hours = crate::strings::fill(
+        &plural_template("INT_SPELL_DURATION_HOURS", 1, get)?,
+        &[1.into()],
+    );
     let n = (left - 3600) / 60;
-    let minutes =
-        plural_template("INT_SPELL_DURATION_MIN", n, get)?.replacen("%d", &n.to_string(), 1);
+    let minutes = crate::strings::fill(
+        &plural_template("INT_SPELL_DURATION_MIN", n, get)?,
+        &[n.into()],
+    );
     let delimiter = get("TIME_UNIT_DELIMITER").unwrap_or_default();
     Some(format!("{hours}{delimiter}{minutes}"))
 }

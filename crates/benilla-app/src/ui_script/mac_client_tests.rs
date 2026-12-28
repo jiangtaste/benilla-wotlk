@@ -18,17 +18,17 @@ fn mac_ui() -> UiScript {
     s
 }
 
-/// The Mac arms load without a raise: the layer hides the Mac Options button so the game menu
-/// matches every other platform (`FrameXMLFixes.xml`), and a key with a Mac name is labelled by it.
+/// The Mac menu retains its stock height and button order (GameMenuFrame.xml:109-118).
 #[test]
 fn the_stock_interface_loads_as_the_mac_client() {
     benilla_formats::wow_data_or_skip!();
     let s = mac_ui();
     assert!(s
         .eval::<bool>(
-            "return not GameMenuButtonMacOptions:IsShown() \
-             and math.abs(GameMenuFrame:GetHeight() - 240) < 0.01 \
-             and select(2, GameMenuButtonUIOptions:GetPoint()) == GameMenuButtonSoundOptions"
+            "return GameMenuButtonMacOptions:IsShown() == 1 \
+             and math.abs(GameMenuFrame:GetHeight() - 266) < 0.01 \
+             and select(2, GameMenuButtonMacOptions:GetPoint()) == GameMenuButtonSoundOptions \
+             and select(2, GameMenuButtonUIOptions:GetPoint()) == GameMenuButtonMacOptions"
         )
         .unwrap());
     for key in ["PRINTSCREEN", "BACKSPACE", "ENTER", "NUMLOCK"] {
@@ -49,6 +49,62 @@ fn the_stock_interface_loads_as_the_mac_client() {
         .unwrap());
 }
 
+#[test]
+fn mac_menu_opens_the_display_panel_and_returns_to_the_menu() {
+    benilla_formats::wow_data_or_skip!();
+    let s = benilla_ui::locale::with_test_locale(4, mac_ui); // zhCN
+    s.run(
+        r#"
+        local p = BenillaMacPanel
+        assert(p.name == "macOS 设置")
+        local function open()
+            ShowUIPanel(GameMenuFrame)
+            assert(GameMenuButtonMacOptions:IsVisible())
+            assert(GameMenuButtonMacOptions:GetText() == p.name)
+            GameMenuButtonMacOptions:Click()
+            assert(p:IsVisible() and not MacOptionsFrame:IsShown())
+            assert(not InterfaceOptionsFrame:IsVisible() and not GameMenuFrame:IsVisible())
+            assert(p.okayButton:IsVisible() and p.cancelButton:IsVisible())
+        end
+        open()
+        local hint, strokes = nil, 0
+        for _, region in ipairs({p:GetRegions()}) do
+            if region:GetObjectType() == "FontString" then
+                local text = region:GetText() or ""
+                assert(not text:find("⌘", 1, true))
+                if text:find("Cmd+C 复制", 1, true) then hint = region end
+            elseif region:GetObjectType() == "Texture" and region:IsVisible() then
+                strokes = strokes + 1
+            end
+        end
+        assert(hint and hint:IsVisible() and strokes > 0)
+        assert(hint:GetRight() < p:GetRight() and hint:GetBottom() > p:GetBottom())
+        local before = GetCVar("benillaDynamic")
+        p.benillaDynamic:Click()
+        p.cancelButton:Click()
+        assert(GameMenuFrame:IsVisible() and GetCVar("benillaDynamic") == before)
+        open()
+        p.benillaDynamic:Click()
+        ToggleGameMenu()
+        assert(not p:IsShown() and GameMenuFrame:IsVisible() and GetCVar("benillaDynamic") == before)
+        GameMenuButtonUIOptions:Click()
+        assert(InterfaceOptionsFrame:IsVisible() and not p:IsVisible())
+        InterfaceOptionsFrame_OpenToCategory(p.name)
+        assert(InterfaceOptionsFramePanelContainer.displayedPanel ~= p)
+        for _,button in ipairs(InterfaceOptionsFrameCategories.buttons) do
+            assert(button.element ~= p)
+        end
+        InterfaceOptionsFrameCancel:Click()
+        open()
+        p.benillaDynamic:Click()
+        p.okayButton:Click()
+        assert(GameMenuFrame:IsVisible() and GetCVar("benillaDynamic") ~= before)
+        "#,
+    )
+    .unwrap();
+    assert!(s.errors().is_empty(), "{:?}", s.errors());
+}
+
 /// The PC build takes the other arm of the same files.
 #[test]
 fn the_pc_build_keeps_the_pc_key_names() {
@@ -59,7 +115,9 @@ fn the_pc_build_keeps_the_pc_key_names() {
     assert!(s
         .eval::<bool>(
             "return GetBindingText('PRINTSCREEN', 'KEY_') == KEY_PRINTSCREEN \
-             and not GameMenuButtonMacOptions:IsShown()"
+             and not GameMenuButtonMacOptions:IsShown() and not BenillaMacPanel \
+             and math.abs(GameMenuFrame:GetHeight() - 240) < 0.01 \
+             and select(2, GameMenuButtonUIOptions:GetPoint()) == GameMenuButtonSoundOptions"
         )
         .unwrap());
     let names: Vec<String> = s.keybind_snapshot().into_iter().map(|(n, _)| n).collect();
@@ -142,4 +200,66 @@ fn the_mac_options_window_opens_and_saves() {
         .unwrap());
     assert_eq!(s.cvar("iTunesTrackDisplay").as_deref(), Some("1"));
     assert_eq!(s.cvar("MovieRecordingWidth").as_deref(), Some("640"));
+}
+
+#[test]
+fn mac_display_preferences_apply_and_cancel_without_addons() {
+    benilla_formats::wow_data_or_skip!();
+    let s = mac_ui();
+    s.run(
+        r#"
+        local p = BenillaMacPanel
+        assert(p and not BenillaConvenience)
+        p.benillaDynamic:Click()
+        p:cancel()
+        p:okay()
+        assert(GetCVar("benillaDynamic") == "0")
+        p.benillaDynamic:Click()
+        p.benillaHUD:Click()
+        p:okay()
+        assert(GetCVar("benillaDynamic") == "30" and GetCVar("benillaHUD") == "1")
+        p:default()
+        p:okay()
+        assert(GetCVar("benillaDynamic") == "0" and GetCVar("benillaHUD") == "0")
+    "#,
+    )
+    .unwrap();
+    assert!(s.errors().is_empty(), "{:?}", s.errors());
+}
+
+/// Exercise an explicitly selected local add-on with the production manifest walker.
+/// Keep the client project independent of the add-on repository.
+#[test]
+#[ignore = "requires BENILLA_TEST_ADDON pointing at a local addon folder"]
+fn mac_external_addon_smoke() {
+    benilla_formats::wow_data_or_skip!();
+    let root = std::path::PathBuf::from(std::env::var_os("BENILLA_TEST_ADDON").unwrap());
+    let name = root.file_name().unwrap().to_str().unwrap();
+    let mut s = mac_ui();
+    // Exercise selected sibling addons together, without reading any installed user settings.
+    let peers = std::env::var("BENILLA_TEST_PEERS").unwrap_or_default();
+    let mut names = vec![name];
+    for peer in peers.split(',').filter(|s| !s.is_empty()) {
+        assert_eq!(std::path::Path::new(peer).file_name(), Some(peer.as_ref()));
+        names.push(peer);
+    }
+    let failures = super::addons::load_folder(&mut s, root.parent().unwrap(), &names);
+    assert!(failures.is_empty(), "{failures:?}");
+    s.fire_event("PLAYER_LOGIN", vec![]);
+    s.fire_event("PLAYER_ENTERING_WORLD", vec![]);
+    s.tick(1.0);
+    s.resolve();
+    for name in names {
+        assert!(
+            s.eval::<bool>(&format!("return not not IsAddOnLoaded({name:?})"))
+                .unwrap(),
+            "addon {name} did not load"
+        );
+    }
+    if let Some(path) = std::env::var_os("BENILLA_TEST_SCRIPT") {
+        s.run(&std::fs::read_to_string(path).unwrap()).unwrap();
+        s.tick(1.0);
+        s.resolve();
+    }
+    assert!(s.errors().is_empty(), "{:?}", s.errors());
 }

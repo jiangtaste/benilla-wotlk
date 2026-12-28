@@ -493,6 +493,7 @@ struct Progress<'w, 's> {
 fn on_xp_gain(
     In(ev): In<SessionEvent>,
     mut p: Progress,
+    labels: Res<crate::combat_text::CombatTextLabels>,
     rest_states: Option<Res<crate::ui_unit::RestStates>>,
 ) {
     if let SessionEvent::XpGain(x) = ev {
@@ -510,7 +511,7 @@ fn on_xp_gain(
             },
             rest_states.as_deref(),
         );
-        progress::xp_gain(x, me, line, &mut p.text, &mut p.chat);
+        progress::xp_gain(x, me, line, &labels, &mut p.text, &mut p.chat);
     }
 }
 

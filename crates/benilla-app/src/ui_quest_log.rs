@@ -588,13 +588,14 @@ const BIND_QUEST: u32 = 4;
 
 /// `GetAbandonQuestItems` for `t` (`0x5e3d60`): its required and starting items carried and bound
 /// to the quest, and its intermediate drops carried, less every item another logged quest requires
-/// or starts with, by name in that order, joined by `", "`. `item` is an item's name and bonding
+/// or starts with, by name in that order, with the locale’s list separator. `item` is an item's name and bonding
 /// from the cache.
 fn abandon_items(
     t: &QuestTemplate,
     logged: &[&QuestTemplate],
     carried: &dyn Fn(u32) -> u32,
     item: &dyn Fn(u32) -> Option<(String, u32)>,
+    get: &dyn Fn(&str) -> Option<String>,
 ) -> Option<String> {
     let mut ids: Vec<u32> = Vec::new();
     let bound = |id: u32| item(id).is_some_and(|(_, bonding)| bonding == BIND_QUEST);
@@ -619,7 +620,7 @@ fn abandon_items(
         .iter()
         .filter_map(|&id| item(id).map(|(n, _)| n))
         .collect();
-    (!names.is_empty()).then(|| names.join(", "))
+    (!names.is_empty()).then(|| benilla_ui::strings::game::list(get, &names))
 }
 
 /// One quest's objective lines, for every quest, as the watch frame reads any quest's. The
@@ -1896,11 +1897,14 @@ mod tests {
             Some((name.to_string(), bonding))
         };
         assert_eq!(
-            abandon_items(&a, &[&a, &b], &carried, &item).as_deref(),
+            abandon_items(&a, &[&a, &b], &carried, &item, &|_| None).as_deref(),
             Some("Kobold Ear, Sealed Letter, Torch"),
             "11 is quest 2's too, 12 is not carried, 15 is not quest-bound"
         );
-        assert_eq!(abandon_items(&b, &[&a, &b], &carried, &item), None);
+        assert_eq!(
+            abandon_items(&b, &[&a, &b], &carried, &item, &|_| None),
+            None
+        );
     }
 
     /// The rebuild carries each sort type's bit to its new place (`0x5e6bba`).

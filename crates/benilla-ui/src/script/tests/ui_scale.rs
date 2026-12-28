@@ -14,6 +14,23 @@ fn root() -> UiScript {
     s
 }
 
+#[test]
+fn a_stationary_pointer_rechecks_the_right_anchor_when_only_width_changes() {
+    let mut s = script();
+    s.set_screen_size(1024.0, 768.0);
+    s.run(
+        "local b = CreateFrame('Button', 'EdgeButton')
+           b:SetWidth(40) b:SetHeight(40)
+           b:SetPoint('RIGHT', nil, 'RIGHT', -20, 0) b:Show()",
+    )
+    .unwrap();
+    for width in [1024.0, 1366.0, 1024.0] {
+        s.set_screen_size(width, 768.0);
+        s.resolve();
+        assert_eq!(s.mouse_move(984.0, 384.0).is_some(), width == 1024.0);
+    }
+}
+
 fn near(a: f64, b: f64) {
     assert!((a - b).abs() < 1e-3, "{a} vs {b}");
 }

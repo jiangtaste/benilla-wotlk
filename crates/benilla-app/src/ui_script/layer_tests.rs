@@ -372,6 +372,11 @@ fn the_layers_commands_are_slash_rows_and_convertraid_is_unknown() {
         "/errors clear empties the log"
     );
 
+    assert_eq!(
+        type_line(&s, "/talentsim"),
+        1,
+        "the removed planner command is unknown"
+    );
     assert_eq!(type_line(&s, "/convertraid"), 1, "the unknown-command line");
     assert!(s.take_chat_input().is_empty());
     assert!(s.errors().is_empty(), "script errors: {:?}", s.errors());

@@ -1193,6 +1193,32 @@ pub(crate) const REGISTERED: &[Registered] = &[
     // `gxRefresh` ("75", callback `0x76a580`: refused unless a monitor mode offers it), the
     // fullscreen mode's rate. The knob is [`crate::video::VideoConfig::refresh`].
     same("gxRefresh", "75").latched(),
+    // Mac display and sound preferences are local to this installation.
+    ours(
+        "benillaDynamic",
+        "0",
+        "adaptive world resolution target in frames per second",
+    ),
+    ours("benillaHUD", "0", "performance overlay"),
+    ours("benillaNotify", "0", "generic macOS alerts when unfocused"),
+    ours(
+        "benillaBackgroundGain",
+        "1",
+        "background sound gain after the stock mute switch",
+    ),
+    ours("benillaChatSize", "0", "chat font size override"),
+    ours("benillaQuestSize", "0", "quest font size override"),
+    ours("benillaTipSize", "0", "tooltip font size override"),
+    ours(
+        "benillaLayouts",
+        "",
+        "window locations by display and viewport",
+    ),
+    ours(
+        "benillaRemember",
+        "0",
+        "restore saved interface positions on screen changes",
+    ),
     // benilla's own: the world renders at `window × this` while the UI stays native. The knob is
     // [`crate::world_backdrop::RenderScale`], clamped to `RENDER_SCALE_RANGE`; at "1" nothing is
     // resampled. `$WOW_RENDER_SCALE` overrides it for the session.

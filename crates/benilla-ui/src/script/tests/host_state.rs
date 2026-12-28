@@ -313,3 +313,110 @@ fn an_idle_frame_leaves_the_mutation_count_standing() {
     s.set_link_spans(Vec::new());
     assert_eq!(s.visual_epoch(), on, "the frame's link spans");
 }
+
+#[test]
+fn ime_preedit_is_transient_and_commits_once_without_sending_chat() {
+    let mut s = script();
+    s.set_window_focused(true);
+    s.run(
+        r#"
+        Box = CreateFrame("EditBox", "Box", UIParent)
+        Box:SetFocus()
+        n, sent = 0, 0
+        Box:SetScript("OnChar", function() n = n + 1 end)
+        Box:SetScript("OnEnterPressed", function() sent = sent + 1 end)
+        Box:SetText("AB")
+        Box:HighlightText(1,2)
+    "#,
+    )
+    .unwrap();
+    let target = s.ime_target().unwrap();
+    s.ime_preedit("ni");
+    s.ime_preedit("ni hao");
+    assert!(s.ime_composing());
+    assert_eq!(
+        s.eval::<(String, i64, i64)>("return Box:GetText(), Box:IsInIMECompositionMode(), n")
+            .unwrap(),
+        ("AB".into(), 1, 0)
+    );
+    s.ime_preedit("");
+    s.ime_commit(target, "你好\r\n");
+    assert_eq!(
+        s.eval::<(String, i64, i64)>("return Box:GetText(), n, sent")
+            .unwrap(),
+        ("A你好".into(), 2, 0)
+    );
+    assert!(!s.ime_composing());
+    s.key_input("ENTER");
+    assert_eq!(s.eval::<i64>("return sent").unwrap(), 1);
+}
+
+#[test]
+fn ime_cancel_and_focus_changes_never_leak_into_another_field() {
+    let mut s = script();
+    s.set_window_focused(true);
+    s.run(
+        r#"
+        Box = CreateFrame("EditBox", "Box", UIParent)
+        Other = CreateFrame("EditBox", "Other", UIParent)
+        Box:SetFocus()
+    "#,
+    )
+    .unwrap();
+    let target = s.ime_target().unwrap();
+    s.ime_preedit("zhong");
+    s.set_window_focused(false);
+    assert!(!s.ime_composing());
+    s.ime_commit(target, "中");
+    s.set_window_focused(true);
+    s.ime_preedit("wen");
+    s.run("Other:SetFocus()").unwrap();
+    assert!(!s.ime_composing());
+    s.ime_commit(target, "文");
+    assert_eq!(
+        s.eval::<(String, String)>("return Box:GetText(), Other:GetText()")
+            .unwrap(),
+        (String::new(), String::new())
+    );
+    s.run("Other:SetPassword(true)").unwrap();
+    assert!(s.ime_target().is_none());
+    s.run("Other:SetPassword(false) Other:SetNumeric(true)")
+        .unwrap();
+    assert!(s.ime_target().is_none());
+    s.run("Other:SetNumeric(false) Other:SetMaxLetters(2)")
+        .unwrap();
+    s.ime_commit(s.ime_target().unwrap(), "中文名");
+    assert_eq!(s.eval::<String>("return Other:GetText()").unwrap(), "中文");
+}
+
+#[test]
+fn chat_language_indicator_reads_the_new_source_without_typing() {
+    let mut s = script();
+    s.run(
+        r#"
+        Box = CreateFrame("EditBox", "Box", UIParent)
+        Box:SetFocus()
+        Box:SetText("hello")
+        labels = { ROMAN = "英", CHINESE = "中" }
+        shown, count = labels[Box:GetInputLanguage()], 0
+        Box:SetScript("OnInputLanguageChanged", function(self, language)
+            assert(self:GetInputLanguage() == language)
+            shown, count = labels[self:GetInputLanguage()], count + 1
+        end)
+        "#,
+    )
+    .unwrap();
+    assert_eq!(s.eval::<String>("return shown").unwrap(), "英");
+    s.set_input_language("CHINESE");
+    s.set_input_language("CHINESE");
+    assert_eq!(s.eval::<String>("return shown").unwrap(), "中");
+    s.ime_preedit("ni");
+    s.ime_commit(s.ime_target().unwrap(), "你");
+    assert_eq!(s.eval::<String>("return shown").unwrap(), "中");
+    s.set_input_language("ROMAN");
+    assert_eq!(
+        s.eval::<(String, i64, String)>("return shown, count, Box:GetText()")
+            .unwrap(),
+        ("英".into(), 2, "hello你".into())
+    );
+}

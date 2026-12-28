@@ -11,6 +11,27 @@ pub(super) const CLIENT_FONTS: &[&str] = &[
     "Fonts\\SKURRI.TTF",
 ];
 
+const ZH_TEXT: &str = r"Fonts\ZYKai_T.TTF";
+const ZH_DAMAGE: &str = r"Fonts\ZYKai_C.TTF";
+
+/// The zhCN FrameXML/Fonts.xml uses ZYKai_T for quest text and ZYKai_C for
+/// DAMAGE_TEXT_FONT. Keep explicit replacements and deletion markers authoritative.
+pub(super) fn client_path(chain: &benilla_formats::Chain, requested: &'static str) -> &'static str {
+    if chain.locale().folder != "zhCN" || chain.find_file_archive(requested).is_some() {
+        return requested;
+    }
+    let local = match requested {
+        r"Fonts\MORPHEUS.TTF" => ZH_TEXT,
+        r"Fonts\SKURRI.TTF" => ZH_DAMAGE,
+        _ => return requested,
+    };
+    if chain.contains(local) {
+        local
+    } else {
+        requested
+    }
+}
+
 /// The face's ascender as a fraction of the em, `hhea.asc / (hhea.asc + |hhea.desc|)`, off the raw
 /// sfnt bytes. The reference puts the baseline at `cellTop + round(em · ratio)` (`[font+0x17c]`,
 /// reaching the placement kernel); FreeType's scaled ascender (`asc/upem`: 0.965 for Friz, where
@@ -47,6 +68,7 @@ pub(super) struct Registered {
 /// Register a raw TTF into `font_system`'s database, named by what the loaded face says.
 pub(super) fn register_font(
     font_system: &mut FontSystem,
+    path: &str,
     bytes: Vec<u8>,
 ) -> anyhow::Result<Registered> {
     let source = fontdb::Source::Binary(
@@ -56,8 +78,23 @@ pub(super) fn register_font(
     let id = *ids
         .first()
         .ok_or_else(|| anyhow::anyhow!("font source produced no faces (not a valid TTF?)"))?;
-    let info = font_system
-        .db_mut()
+    // Both zhCN files identify as SimKai-GBK Regular. Give the damage face
+    // a private family in this database so shaping cannot select the text face.
+    let db = font_system.db_mut();
+    let id = if path.eq_ignore_ascii_case(ZH_DAMAGE) {
+        let mut damage = db
+            .face(id)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("missing damage face"))?;
+        for (name, _) in &mut damage.families {
+            name.push_str(" (ZYKai_C)");
+        }
+        db.remove_face(id);
+        db.push_face_info(damage)
+    } else {
+        id
+    };
+    let info = db
         .face(id)
         .ok_or_else(|| anyhow::anyhow!("face {id:?} vanished right after loading"))?;
     let family = info

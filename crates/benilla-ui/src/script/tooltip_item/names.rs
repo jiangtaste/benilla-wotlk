@@ -154,12 +154,13 @@ pub(super) fn socket_color_name(color: u32) -> Option<&'static str> {
 }
 
 /// The playable class ids and names the `ITEM_CLASSES_ALLOWED` list prints.
-pub(super) const CLASS_NAMES: [(u32, &str); 9] = [
+pub(super) const CLASS_NAMES: [(u32, &str); 10] = [
     (1, "Warrior"),
     (2, "Paladin"),
     (3, "Hunter"),
     (4, "Rogue"),
     (5, "Priest"),
+    (6, "Death Knight"),
     (7, "Shaman"),
     (8, "Mage"),
     (9, "Warlock"),
@@ -167,7 +168,7 @@ pub(super) const CLASS_NAMES: [(u32, &str); 9] = [
 ];
 
 /// The playable race ids and names the `ITEM_RACES_ALLOWED` list prints.
-pub(super) const RACE_NAMES: [(u32, &str); 8] = [
+pub(super) const RACE_NAMES: [(u32, &str); 10] = [
     (1, "Human"),
     (2, "Orc"),
     (3, "Dwarf"),
@@ -176,6 +177,8 @@ pub(super) const RACE_NAMES: [(u32, &str); 8] = [
     (6, "Tauren"),
     (7, "Gnome"),
     (8, "Troll"),
+    (10, "Blood Elf"),
+    (11, "Draenei"),
 ];
 
 /// The mask of every listed id; an item allowing all of them shows no line.

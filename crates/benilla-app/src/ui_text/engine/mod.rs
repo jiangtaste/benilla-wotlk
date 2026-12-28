@@ -154,14 +154,26 @@ fn client_font_system() -> FontSystem {
 impl TextEngine {
     /// Register the client TTFs off the patch chain; `None`, and no text, without Friz Quadrata.
     fn load(world_assets: &WorldAssets, images: &Assets<Image>, dpi: f32) -> Option<Self> {
+        Self::from_source(
+            FontSource {
+                chain: world_assets.chain.clone(),
+                loose_root: crate::ui_script::addons::root(),
+            },
+            images,
+            dpi,
+        )
+    }
+
+    fn from_source(source: FontSource, images: &Assets<Image>, dpi: f32) -> Option<Self> {
         let mut font_system = client_font_system();
         let mut faces: Vec<Face> = Vec::new();
         let mut path_to_face = HashMap::new();
-        for &path in CLIENT_FONTS {
-            let bytes = {
-                let chain = world_assets.chain.lock_recover();
+        for &requested in CLIENT_FONTS {
+            let (path, bytes) = {
+                let chain = source.chain.lock_recover();
+                let path = faces::client_path(&chain, requested);
                 match chain.read(path) {
-                    Ok(b) => b,
+                    Ok(b) => (path, b),
                     Err(e) => {
                         warn!("ui_text: failed to read {path} from the patch chain: {e:#}");
                         continue;
@@ -169,8 +181,12 @@ impl TextEngine {
                 }
             };
             let ascent_ratio = hhea_ascent_ratio(&bytes).unwrap_or(0.794);
-            match register_font(&mut font_system, bytes) {
+            match register_font(&mut font_system, path, bytes) {
                 Ok(r) => {
+                    if requested != path {
+                        info!("ui_text: using {path} for {requested}");
+                        path_to_face.insert(requested.to_ascii_lowercase(), faces.len());
+                    }
                     path_to_face.insert(path.to_ascii_lowercase(), faces.len());
                     faces.push(Face {
                         id: r.id,
@@ -196,10 +212,7 @@ impl TextEngine {
             swash: SwashCache::new(),
             faces,
             path_to_face,
-            source: Some(FontSource {
-                chain: world_assets.chain.clone(),
-                loose_root: crate::ui_script::addons::root(),
-            }),
+            source: Some(source),
             missing_fonts: HashSet::new(),
             default_face,
             dpi,
@@ -249,7 +262,7 @@ impl TextEngine {
         let source = self.source.as_ref()?;
         let bytes = read_font_bytes(source, path)?;
         let ascent_ratio = hhea_ascent_ratio(&bytes).unwrap_or(0.794);
-        let r = register_font(&mut self.font_system, bytes)
+        let r = register_font(&mut self.font_system, path, bytes)
             .inspect_err(|e| warn!("ui_text: failed to register {path}: {e:#}"))
             .ok()?;
         let index = self.faces.len();
@@ -628,51 +641,14 @@ fn read_font_bytes(source: &FontSource, path: &str) -> Option<Vec<u8>> {
 pub(super) fn test_engine(dpi: f32) -> Option<TextEngine> {
     let data = benilla_formats::wow_data()?;
     let chain = benilla_formats::open_chain(&data).ok()?;
-    let mut font_system = client_font_system();
-    let mut faces: Vec<Face> = Vec::new();
-    let mut path_to_face = HashMap::new();
-    for &path in CLIENT_FONTS {
-        let Ok(bytes) = chain.read(path) else {
-            continue;
-        };
-        let ascent_ratio = hhea_ascent_ratio(&bytes).unwrap_or(0.794);
-        let r = register_font(&mut font_system, bytes).ok()?;
-        path_to_face.insert(path.to_ascii_lowercase(), faces.len());
-        faces.push(Face {
-            id: r.id,
-            path: path.to_string(),
-            family: r.family,
-            weight: r.weight,
-            style: r.style,
-            stretch: r.stretch,
-            ascent_ratio,
-        });
-    }
-    let default_face = *path_to_face.get(&CLIENT_FONTS[0].to_ascii_lowercase())?;
-    Some(TextEngine {
-        font_system,
-        swash: SwashCache::new(),
-        faces,
-        path_to_face,
-        // The same chain the four client faces were just read from, so a test can ask for a fifth.
-        source: Some(FontSource {
+    TextEngine::from_source(
+        FontSource {
             chain: Arc::new(Mutex::new(chain)),
             loose_root: None,
-        }),
-        missing_fonts: HashSet::new(),
-        default_face,
+        },
+        &Assets::<Image>::default(),
         dpi,
-        aspect: 4.0 / 3.0,
-        chars: HashMap::new(),
-        cells: HashMap::new(),
-        sheet: Sheet::new(&Assets::<Image>::default()),
-        generation: 0,
-        reset_pending: false,
-        complained: HashSet::new(),
-        substituted: HashSet::new(),
-        over_ceiling: false,
-        stats: CacheStats::default(),
-    })
+    )
 }
 
 /// The client font paths, for tests that name a face.
@@ -967,6 +943,42 @@ mod ppem_tests {
         assert_ne!(friz, e.face_for(Some(TEST_FACES[1])), "ARIALN is its own");
     }
 
+    #[test]
+    fn chinese_quest_and_damage_fonts_use_their_own_glyphs_and_share_path_aliases() {
+        let Some(mut e) = engine_or_skip() else {
+            return;
+        };
+        let pairs = [
+            (TEST_FACES[2], r"Fonts\ZYKai_T.TTF", "任务"),
+            (TEST_FACES[3], r"Fonts\ZYKai_C.TTF", "12345"),
+        ];
+        for (requested, local, text) in pairs {
+            let selected = {
+                let chain = e.source.as_ref().unwrap().chain.lock_recover();
+                if chain.contains(requested) {
+                    assert_eq!(faces::client_path(&chain, requested), requested);
+                    continue;
+                }
+                chain.locale().folder == "zhCN"
+                    && chain.contains(local)
+                    && chain.find_file_archive(requested).is_none()
+            };
+            if selected {
+                let face = e.face_for(Some(requested));
+                assert_ne!(face, e.default_face);
+                assert_eq!(e.faces[face].path, local);
+                assert_eq!(face, e.face_for(Some(&local.to_ascii_lowercase())));
+                e.ensure_str(face, 18, 1, text);
+                assert!(!e.substituted.contains(&face));
+                for ch in text.chars() {
+                    let glyph = &e.char_cell(face, 18, ch).unwrap().glyphs[0];
+                    assert_ne!(glyph.glyph_id, 0);
+                    assert!(e.cell(face, 18, 1, glyph.glyph_id).is_some());
+                }
+            }
+        }
+    }
+
     /// Overwrite `OS/2.usWeightClass` (table offset 4) in a raw sfnt, making a bold face out of a
     /// client one; `false` without an `OS/2` table.
     fn set_weight_class(bytes: &mut [u8], weight: u16) -> bool {
@@ -1013,7 +1025,9 @@ mod ppem_tests {
         let mut bytes = {
             let source = e.source.as_ref().expect("the test engine carries a chain");
             let chain = source.chain.lock_recover();
-            chain.read(TEST_FACES[2]).expect("MORPHEUS is in the chain")
+            chain
+                .read(faces::client_path(&chain, TEST_FACES[2]))
+                .expect("client quest font")
         };
         assert!(
             set_weight_class(&mut bytes, 700),
@@ -1051,7 +1065,9 @@ mod ppem_tests {
         let bytes = {
             let source = e.source.as_ref().expect("the test engine carries a chain");
             let chain = source.chain.lock_recover();
-            chain.read(TEST_FACES[2]).expect("MORPHEUS is in the chain")
+            chain
+                .read(faces::client_path(&chain, TEST_FACES[2]))
+                .expect("client quest font")
         };
         let root = std::env::temp_dir().join(format!("benilla-addon-font-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -1092,7 +1108,9 @@ mod ppem_tests {
         let bytes = {
             let source = e.source.as_ref().expect("the test engine carries a chain");
             let chain = source.chain.lock_recover();
-            chain.read(TEST_FACES[2]).expect("MORPHEUS is in the chain")
+            chain
+                .read(faces::client_path(&chain, TEST_FACES[2]))
+                .expect("client quest font")
         };
         let root =
             std::env::temp_dir().join(format!("benilla-addon-outline-{}", std::process::id()));
